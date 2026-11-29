@@ -12,28 +12,34 @@ const {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
+  AttachmentBuilder,
   MessageFlags
 } = require("discord.js");
+const path = require("path");
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds]
 });
 
 const TOKEN = process.env.DISCORD_TOKEN;
+const ALERT_CHANNEL_ID = process.env.ALERT_CHANNEL_ID || null;
+const ACCESS_CODE = "8888";
+const ASSETS_DIR = path.join(__dirname, "assets");
 
-// روابط صور مباشرة بديلة عن ملفات مجلد assets (يمكنك استبدال أي رابط بصورتك الخاصة)
-const IMAGES = {
-  banner: "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1200&q=80",
-  hack: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=1200&q=80",
-  levels: "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&w=1200&q=80",
-  power: "https://images.unsplash.com/photo-1473341304170-971dccb5ac1e?auto=format&fit=crop&w=1200&q=80",
-  rocket: "https://images.unsplash.com/photo-1517976487492-5750f3195933?auto=format&fit=crop&w=1200&q=80",
-  radio: "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=1200&q=80",
-  inventory: "https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=1200&q=80",
-  missions: "https://images.unsplash.com/photo-1504639725590-34d0984388bd?auto=format&fit=crop&w=1200&q=80"
+// 1: صورة القائمة مع الرمز | 2: صورة الكهرباء | 3: الراديو المخترق | 4: الصاروخ | 5: التحميل
+const IMAGE_FILES = {
+  banner: { file: "banner.jpg", name: "banner.jpg" },
+  power: { file: "power.jpg", name: "power.jpg" },
+  radio: { file: "radio.jpg", name: "radio.jpg" },
+  rocket: { file: "rocket.jpg", name: "rocket.jpg" },
+  loading: { file: "loading.jpg", name: "loading.jpg" }
 };
 
-// حالة الأنظمة في الذاكرة
+function getAttachment(key) {
+  const item = IMAGE_FILES[key];
+  return new AttachmentBuilder(path.join(ASSETS_DIR, item.file), { name: item.name });
+}
+
 const powerState = {
   "لوس سانتوس": true,
   "ساندي شور": true,
@@ -45,32 +51,27 @@ const userProfiles = new Map();
 function getProfile(userId) {
   if (!userProfiles.has(userId)) {
     userProfiles.set(userId, {
-      level: 1,
-      xp: 0,
+      unlocked: false,
       selectedCity: "لوس سانتوس",
+      powerBusy: false,
+      powerProgress: 0,
       radioChannel: "الموجة العامة",
       radioFreq: "148.25 MHz",
       lastRadioMessage: "لا توجد رسائل مبثوثة بعد.",
-      inventory: {
-        alloys: 0,
-        fuel: 0,
-        circuits: 0
-      },
-      rocketBuilding: false,
-      rocketReady: false,
-      rocketProgress: 0,
-      rocketRemainingSec: 0
+      rocketType: "بالستي مدمر",
+      rocketDetonating: false,
+      rocketDetonated: false,
+      rocketRemainingSec: 300
     });
   }
   return userProfiles.get(userId);
 }
 
-const ROCKET_REQUIREMENTS = {
-  alloys: 5,
-  fuel: 4,
-  circuits: 3,
-  buildDurationSec: 30
-};
+function makeProgressBar(percent) {
+  const safe = Math.max(0, Math.min(100, percent));
+  const filled = Math.round(safe / 10);
+  return `[${"■".repeat(filled)}${"□".repeat(10 - filled)}] ${safe}%`;
+}
 
 function formatPowerStatus() {
   return Object.entries(powerState)
@@ -78,15 +79,76 @@ function formatPowerStatus() {
     .join("\n");
 }
 
+function buildLockEmbed() {
+  return new EmbedBuilder()
+    .setColor("#990000")
+    .setTitle("UNKNOWN PATH • ACCESS TERMINAL")
+    .setDescription(
+      "النظام مقفل برمز أمني مكون من 4 أرقام.\n" +
+      "اضغط على زر **إدخال الرمز** وأدخل الرمز السري لفتح القائمة."
+    )
+    .setImage(`attachment://${IMAGE_FILES.banner.name}`)
+    .setFooter({ text: "ETTE • SECRET SYSTEM" });
+}
+
+function getLockComponents() {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("open_code_modal_btn")
+        .setLabel("إدخال الرمز")
+        .setStyle(ButtonStyle.Danger)
+    )
+  ];
+}
+
+function buildMainMenuEmbed() {
+  return new EmbedBuilder()
+    .setColor("#990000")
+    .setTitle("UNKNOWN PATH")
+    .setDescription(
+      "تم فتح النظام بنجاح.\n\n" +
+      "اختر القسم الذي تريد استخدامه من القائمة."
+    )
+    .setImage(`attachment://${IMAGE_FILES.banner.name}`)
+    .setFooter({ text: "ETTE • SECRET SYSTEM" });
+}
+
+function getMainMenuComponents() {
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId("ette_menu")
+    .setPlaceholder("اختر النظام")
+    .addOptions(
+      { label: "قطع كهرباء المدن", value: "power" },
+      { label: "الصاروخ الباليستي", value: "rocket" },
+      { label: "راديو الطوارئ", value: "radio" }
+    );
+
+  return [new ActionRowBuilder().addComponents(menu)];
+}
+
 function buildPowerEmbed(profile) {
+  if (profile.powerBusy) {
+    return new EmbedBuilder()
+      .setColor("#990000")
+      .setTitle("جاري فصل شبكة الكهرباء...")
+      .setDescription(
+        `المدينة المستهدفة: **${profile.selectedCity}**\n` +
+        `التقدم: ${makeProgressBar(profile.powerProgress)}\n` +
+        `المدة الإجمالية للعملية: 20 ثانية`
+      )
+      .setImage(`attachment://${IMAGE_FILES.loading.name}`)
+      .setFooter({ text: "UNKNOWN PATH • POWER OVERRIDE" });
+  }
+
   return new EmbedBuilder()
     .setColor("#990000")
     .setTitle("إدارة شبكة الكهرباء")
     .setDescription(
-      `المدينة المحددة حالياً: ${profile.selectedCity}\n\n` +
+      `المدينة المحددة حالياً: **${profile.selectedCity}**\n\n` +
       `حالة المدن:\n${formatPowerStatus()}`
     )
-    .setImage(IMAGES.power)
+    .setImage(`attachment://${IMAGE_FILES.power.name}`)
     .setFooter({ text: "UNKNOWN PATH • ETTE" });
 }
 
@@ -94,6 +156,7 @@ function getPowerComponents(profile) {
   const citySelect = new StringSelectMenuBuilder()
     .setCustomId("power_city_select")
     .setPlaceholder("اختر المدينة للتحكم بالكهرباء")
+    .setDisabled(profile.powerBusy)
     .addOptions(
       {
         label: "لوس سانتوس",
@@ -116,66 +179,65 @@ function getPowerComponents(profile) {
     new ButtonBuilder()
       .setCustomId("power_off_btn")
       .setLabel("إطفاء الكهرباء")
-      .setStyle(ButtonStyle.Danger),
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(profile.powerBusy),
     new ButtonBuilder()
       .setCustomId("power_on_btn")
       .setLabel("تشغيل الكهرباء")
       .setStyle(ButtonStyle.Secondary)
+      .setDisabled(profile.powerBusy)
   );
 
   return [new ActionRowBuilder().addComponents(citySelect), buttons];
 }
 
-function buildRocketEmbed(profile) {
-  const { alloys, fuel, circuits } = profile.inventory;
-  const reqText =
-    `المتطلبات المطلوبة للتصنيع:\n` +
-    `سبائك معززة: ${alloys} / ${ROCKET_REQUIREMENTS.alloys}\n` +
-    `وقود صاروخي: ${fuel} / ${ROCKET_REQUIREMENTS.fuel}\n` +
-    `شرائح تحكم: ${circuits} / ${ROCKET_REQUIREMENTS.circuits}`;
+function formatSeconds(sec) {
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}
 
-  let statusText = "الحالة: بانتظار بدء التصنيع";
-  if (profile.rocketBuilding) {
-    const filled = Math.min(10, Math.floor(profile.rocketProgress / 10));
-    const bar = `[${"■".repeat(filled)}${"□".repeat(10 - filled)}] ${profile.rocketProgress}%`;
-    statusText =
-      `الحالة: جاري تحميل وتجميع الصاروخ\n` +
-      `التقدم: ${bar}\n` +
-      `الوقت المتبقي: ${profile.rocketRemainingSec} ثانية`;
-  } else if (profile.rocketReady) {
-    statusText = "الحالة: مكتمل وجاهز لمرحلة الإطلاق";
+function buildRocketEmbed(profile) {
+  let stateLine = "الحالة: **جاهز للإطلاق**";
+  if (profile.rocketDetonating) {
+    stateLine =
+      `الحالة: **جاري العدّ التنازلي للتفجير**\n` +
+      `الوقت المتبقي: **${formatSeconds(profile.rocketRemainingSec)}** (5 دقائق)`;
+  } else if (profile.rocketDetonated) {
+    stateLine = "الحالة: **تم التفجير**";
   }
 
   return new EmbedBuilder()
     .setColor("#990000")
-    .setTitle("منظومة تصنيع الصاروخ الباليستي")
+    .setTitle("منظومة الصاروخ • 8-8-8-8")
     .setDescription(
-      `نظام تصنيع خيالي يعتمد على موارد اللعبة ووقت تحميل فعلي.\n\n` +
-      `${reqText}\n\n` +
-      `${statusText}`
+      `الاسم: **8-8-8-8**\n` +
+      `النوع الحالي: **${profile.rocketType}**\n` +
+      `${stateLine}`
     )
-    .setImage(IMAGES.rocket)
-    .setFooter({ text: "UNKNOWN PATH • ETTE" });
+    .setImage(
+      `attachment://${
+        profile.rocketDetonating
+          ? IMAGE_FILES.loading.name
+          : IMAGE_FILES.rocket.name
+      }`
+    )
+    .setFooter({ text: "UNKNOWN PATH • MISSILE CONTROL" });
 }
 
 function getRocketComponents(profile) {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setCustomId("rocket_start_btn")
-        .setLabel("بدء تحميل الصاروخ")
+        .setCustomId("rocket_toggle_type_btn")
+        .setLabel("تغيير نوع الصاروخ")
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(profile.rocketDetonating),
+      new ButtonBuilder()
+        .setCustomId("rocket_detonate_btn")
+        .setLabel("تفجير")
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(profile.rocketBuilding),
-      new ButtonBuilder()
-        .setCustomId("rocket_supply_btn")
-        .setLabel("تزويد المتطلبات الفورية")
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(profile.rocketBuilding),
-      new ButtonBuilder()
-        .setCustomId("rocket_reset_btn")
-        .setLabel("إعادة ضبط المنظومة")
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(profile.rocketBuilding)
+        .setDisabled(profile.rocketDetonating)
     )
   ];
 }
@@ -185,12 +247,12 @@ function buildRadioEmbed(profile) {
     .setColor("#990000")
     .setTitle("راديو الطوارئ والتحكم بالموجات")
     .setDescription(
-      `الموجة المحددة: ${profile.radioChannel}\n` +
-      `التردد النشط: ${profile.radioFreq}\n` +
-      `حالة الجهاز: جاهز\n` +
+      `الموجة المحددة: **${profile.radioChannel}**\n` +
+      `التردد النشط: **${profile.radioFreq}**\n` +
+      `حالة الجهاز: مخترق / جاهز\n` +
       `آخر بث: ${profile.lastRadioMessage}`
     )
-    .setImage(IMAGES.radio)
+    .setImage(`attachment://${IMAGE_FILES.radio.name}`)
     .setFooter({ text: "UNKNOWN PATH • ETTE" });
 }
 
@@ -226,17 +288,44 @@ function getRadioComponents(profile) {
   return [new ActionRowBuilder().addComponents(channelSelect), broadcastRow];
 }
 
-function getTotalInventoryCount(profile) {
-  return (
-    profile.inventory.alloys +
-    profile.inventory.fuel +
-    profile.inventory.circuits
-  );
+async function sendCitizenAlert(interaction, profile) {
+  const alertEmbed = new EmbedBuilder()
+    .setColor("#990000")
+    .setTitle("🚨 SOS • إنذار طوارئ عام للمواطنين")
+    .setDescription(
+      `تم تفعيل بروتوكول الصاروخ (**${profile.rocketType}**).\n\n` +
+      `**لديكم 5 دقائق للهروب من المدينة أو التوجه نحو البحار لتخفيف الضرر الذي سوف يأتي.**\n` +
+      `يرجى إخلاء المناطق المأهولة فوراً.`
+    )
+    .setImage(`attachment://${IMAGE_FILES.rocket.name}`)
+    .setFooter({ text: "EMERGENCY BROADCAST • SOS" });
+
+  try {
+    if (ALERT_CHANNEL_ID) {
+      const targetChannel = await client.channels.fetch(ALERT_CHANNEL_ID);
+      if (targetChannel && targetChannel.isTextBased()) {
+        await targetChannel.send({
+          content: "@everyone **SOS**",
+          embeds: [alertEmbed],
+          files: [getAttachment("rocket")]
+        });
+        return;
+      }
+    }
+
+    if (interaction.channel && interaction.channel.isTextBased()) {
+      await interaction.channel.send({
+        content: "@everyone **SOS**",
+        embeds: [alertEmbed],
+        files: [getAttachment("rocket")]
+      });
+    }
+  } catch (_) {}
 }
 
 const command = new SlashCommandBuilder()
   .setName("ette")
-  .setDescription("فتح قائمة الطريق المجهول");
+  .setDescription("فتح نظام الطريق المجهول");
 
 client.once("clientReady", async () => {
   console.log(`Online: ${client.user.tag}`);
@@ -255,260 +344,177 @@ client.on("interactionCreate", async interaction => {
   if (interaction.isChatInputCommand()) {
     if (interaction.commandName !== "ette") return;
 
-    const embed = new EmbedBuilder()
-      .setColor("#990000")
-      .setTitle("UNKNOWN PATH")
-      .setDescription(
-        "مرحباً بك في الطريق المجهول\n\n" +
-        "اختر النظام الذي تريد استخدامه من القائمة."
-      )
-      .setImage(IMAGES.banner)
-      .setFooter({ text: "ETTE • SECRET SYSTEM" });
-
-    const menu = new StringSelectMenuBuilder()
-      .setCustomId("ette_menu")
-      .setPlaceholder("اختر النظام")
-      .addOptions(
-        { label: "نظام الهاك", value: "hack" },
-        { label: "نظام اللفلات", value: "levels" },
-        { label: "قطع كهرباء المدن", value: "power" },
-        { label: "الصاروخ الباليستي الخيالي", value: "rocket" },
-        { label: "راديو الطوارئ", value: "radio" },
-        { label: "المخزون", value: "inventory" },
-        { label: "المهام السرية", value: "missions" }
-      );
-
-    const row = new ActionRowBuilder().addComponents(menu);
-
-    await interaction.reply({
-      embeds: [embed],
-      components: [row]
-    });
-    return;
-  }
-
-  if (interaction.isStringSelectMenu()) {
     const profile = getProfile(interaction.user.id);
 
-    if (interaction.customId === "ette_menu") {
-      const selectedValue = interaction.values[0];
-
-      if (selectedValue === "power") {
-        await interaction.reply({
-          embeds: [buildPowerEmbed(profile)],
-          components: getPowerComponents(profile),
-          flags: MessageFlags.Ephemeral
-        });
-        return;
-      }
-
-      if (selectedValue === "rocket") {
-        await interaction.reply({
-          embeds: [buildRocketEmbed(profile)],
-          components: getRocketComponents(profile),
-          flags: MessageFlags.Ephemeral
-        });
-        return;
-      }
-
-      if (selectedValue === "radio") {
-        await interaction.reply({
-          embeds: [buildRadioEmbed(profile)],
-          components: getRadioComponents(profile),
-          flags: MessageFlags.Ephemeral
-        });
-        return;
-      }
-
-      const pages = {
-        hack: ["نظام الهاك", "محاكاة اختراق خيالية داخل عالم RP."],
-        levels: ["اللفلات", `مستواك: ${profile.level}\nنقاط الخبرة: ${profile.xp}`],
-        inventory: [
-          "المخزون",
-          `الموارد الحالية: ${getTotalInventoryCount(profile)}\n` +
-          `سبائك معززة: ${profile.inventory.alloys}\n` +
-          `وقود صاروخي: ${profile.inventory.fuel}\n` +
-          `شرائح تحكم: ${profile.inventory.circuits}`
-        ],
-        missions: ["المهام السرية", "لا توجد مهام جديدة حالياً."]
-      };
-
-      const page = pages[selectedValue];
-      if (!page || !IMAGES[selectedValue]) return;
-
-      const embed = new EmbedBuilder()
-        .setColor("#990000")
-        .setTitle(page[0])
-        .setDescription(page[1])
-        .setImage(IMAGES[selectedValue])
-        .setFooter({ text: "UNKNOWN PATH • ETTE" });
-
+    if (!profile.unlocked) {
       await interaction.reply({
-        embeds: [embed],
+        embeds: [buildLockEmbed()],
+        files: [getAttachment("banner")],
+        components: getLockComponents(),
         flags: MessageFlags.Ephemeral
       });
       return;
     }
 
-    if (interaction.customId === "power_city_select") {
-      profile.selectedCity = interaction.values[0];
-      await interaction.update({
-        embeds: [buildPowerEmbed(profile)],
-        components: getPowerComponents(profile)
-      });
-      return;
-    }
-
-    if (interaction.customId === "radio_channel_select") {
-      const chosenChannel = interaction.values[0];
-      profile.radioChannel = chosenChannel;
-
-      if (chosenChannel === "الموجة العسكرية") {
-        profile.radioFreq = "162.40 MHz";
-      } else if (chosenChannel === "موجة الطوارئ المشفرة") {
-        profile.radioFreq = "433.925 MHz";
-      } else {
-        profile.radioFreq = "148.25 MHz";
-      }
-
-      await interaction.update({
-        embeds: [buildRadioEmbed(profile)],
-        components: getRadioComponents(profile)
-      });
-      return;
-    }
+    await interaction.reply({
+      embeds: [buildMainMenuEmbed()],
+      files: [getAttachment("banner")],
+      components: getMainMenuComponents(),
+      flags: MessageFlags.Ephemeral
+    });
+    return;
   }
 
   if (interaction.isButton()) {
     const profile = getProfile(interaction.user.id);
 
+    if (interaction.customId === "open_code_modal_btn") {
+      const modal = new ModalBuilder()
+        .setCustomId("access_code_modal")
+        .setTitle("إدخال رمز الدخول (4 أرقام)");
+
+      const codeInput = new TextInputBuilder()
+        .setCustomId("access_code_input")
+        .setLabel("أدخل الرمز المكون من 4 أرقام")
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(4)
+        .setMaxLength(4)
+        .setPlaceholder("8888")
+        .setRequired(true);
+
+      modal.addComponents(new ActionRowBuilder().addComponents(codeInput));
+      await interaction.showModal(modal);
+      return;
+    }
+
+    if (!profile.unlocked) {
+      await interaction.reply({
+        content: "يجب إدخال الرمز الصحيح أولاً لفتح النظام.",
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
     if (interaction.customId === "power_off_btn") {
-      powerState[profile.selectedCity] = false;
+      if (profile.powerBusy) return;
+
+      profile.powerBusy = true;
+      profile.powerProgress = 0;
+
       await interaction.update({
         embeds: [buildPowerEmbed(profile)],
+        files: [getAttachment("loading")],
         components: getPowerComponents(profile)
       });
-      return;
-    }
 
-    if (interaction.customId === "power_on_btn") {
-      powerState[profile.selectedCity] = true;
-      await interaction.update({
-        embeds: [buildPowerEmbed(profile)],
-        components: getPowerComponents(profile)
-      });
-      return;
-    }
-
-    if (interaction.customId === "rocket_supply_btn") {
-      profile.inventory.alloys = Math.max(
-        profile.inventory.alloys,
-        ROCKET_REQUIREMENTS.alloys
-      );
-      profile.inventory.fuel = Math.max(
-        profile.inventory.fuel,
-        ROCKET_REQUIREMENTS.fuel
-      );
-      profile.inventory.circuits = Math.max(
-        profile.inventory.circuits,
-        ROCKET_REQUIREMENTS.circuits
-      );
-
-      await interaction.update({
-        embeds: [buildRocketEmbed(profile)],
-        components: getRocketComponents(profile)
-      });
-      return;
-    }
-
-    if (interaction.customId === "rocket_reset_btn") {
-      profile.rocketBuilding = false;
-      profile.rocketReady = false;
-      profile.rocketProgress = 0;
-      profile.rocketRemainingSec = 0;
-
-      await interaction.update({
-        embeds: [buildRocketEmbed(profile)],
-        components: getRocketComponents(profile)
-      });
-      return;
-    }
-
-    if (interaction.customId === "rocket_start_btn") {
-      const hasAlloys = profile.inventory.alloys >= ROCKET_REQUIREMENTS.alloys;
-      const hasFuel = profile.inventory.fuel >= ROCKET_REQUIREMENTS.fuel;
-      const hasCircuits = profile.inventory.circuits >= ROCKET_REQUIREMENTS.circuits;
-
-      if (!hasAlloys || !hasFuel || !hasCircuits) {
-        await interaction.reply({
-          content:
-            "لا تكتمل المتطلبات بعد. استخدم زر (تزويد المتطلبات الفورية) أولاً لتأمين المواد المطلوبة.",
-          flags: MessageFlags.Ephemeral
-        });
-        return;
-      }
-
-      profile.inventory.alloys -= ROCKET_REQUIREMENTS.alloys;
-      profile.inventory.fuel -= ROCKET_REQUIREMENTS.fuel;
-      profile.inventory.circuits -= ROCKET_REQUIREMENTS.circuits;
-
-      profile.rocketBuilding = true;
-      profile.rocketReady = false;
-      profile.rocketProgress = 0;
-      profile.rocketRemainingSec = ROCKET_REQUIREMENTS.buildDurationSec;
-
-      await interaction.update({
-        embeds: [buildRocketEmbed(profile)],
-        components: getRocketComponents(profile)
-      });
-
-      const totalSteps = 6;
-      const stepIntervalMs = (ROCKET_REQUIREMENTS.buildDurationSec * 1000) / totalSteps;
-      let currentStep = 0;
+      const totalDurationMs = 20000; // 20 ثانية
+      const steps = 10;
+      const stepMs = totalDurationMs / steps;
+      let current = 0;
 
       const timer = setInterval(async () => {
-        currentStep += 1;
+        current += 1;
+        profile.powerProgress = Math.min(100, current * 10);
 
-        if (!profile.rocketBuilding) {
-          clearInterval(timer);
-          return;
-        }
-
-        if (currentStep < totalSteps) {
-          profile.rocketProgress = Math.round((currentStep / totalSteps) * 100);
-          profile.rocketRemainingSec = Math.max(
-            0,
-            Math.round(
-              ROCKET_REQUIREMENTS.buildDurationSec -
-                (currentStep * ROCKET_REQUIREMENTS.buildDurationSec) / totalSteps
-            )
-          );
-
+        if (current < steps) {
           try {
             await interaction.editReply({
-              embeds: [buildRocketEmbed(profile)],
-              components: getRocketComponents(profile)
+              embeds: [buildPowerEmbed(profile)],
+              files: [getAttachment("loading")],
+              components: getPowerComponents(profile)
             });
           } catch (_) {
             clearInterval(timer);
           }
         } else {
           clearInterval(timer);
-          profile.rocketBuilding = false;
-          profile.rocketReady = true;
-          profile.rocketProgress = 100;
+          powerState[profile.selectedCity] = false;
+          profile.powerBusy = false;
+          profile.powerProgress = 100;
+
+          try {
+            await interaction.editReply({
+              embeds: [buildPowerEmbed(profile)],
+              files: [getAttachment("power")],
+              components: getPowerComponents(profile)
+            });
+          } catch (_) {}
+        }
+      }, stepMs);
+
+      return;
+    }
+
+    if (interaction.customId === "power_on_btn") {
+      if (profile.powerBusy) return;
+      powerState[profile.selectedCity] = true;
+
+      await interaction.update({
+        embeds: [buildPowerEmbed(profile)],
+        files: [getAttachment("power")],
+        components: getPowerComponents(profile)
+      });
+      return;
+    }
+
+    if (interaction.customId === "rocket_toggle_type_btn") {
+      if (profile.rocketDetonating) return;
+
+      profile.rocketType =
+        profile.rocketType === "بالستي مدمر" ? "بيولوجي" : "بالستي مدمر";
+      profile.rocketDetonated = false;
+
+      await interaction.update({
+        embeds: [buildRocketEmbed(profile)],
+        files: [getAttachment("rocket")],
+        components: getRocketComponents(profile)
+      });
+      return;
+    }
+
+    if (interaction.customId === "rocket_detonate_btn") {
+      if (profile.rocketDetonating) return;
+
+      profile.rocketDetonating = true;
+      profile.rocketDetonated = false;
+      profile.rocketRemainingSec = 300; // 5 دقائق
+
+      await interaction.update({
+        embeds: [buildRocketEmbed(profile)],
+        files: [getAttachment("loading")],
+        components: getRocketComponents(profile)
+      });
+
+      await sendCitizenAlert(interaction, profile);
+
+      const countdownTimer = setInterval(async () => {
+        profile.rocketRemainingSec -= 15;
+
+        if (profile.rocketRemainingSec > 0) {
+          try {
+            await interaction.editReply({
+              embeds: [buildRocketEmbed(profile)],
+              files: [getAttachment("loading")],
+              components: getRocketComponents(profile)
+            });
+          } catch (_) {
+            clearInterval(countdownTimer);
+          }
+        } else {
+          clearInterval(countdownTimer);
+          profile.rocketDetonating = false;
+          profile.rocketDetonated = true;
           profile.rocketRemainingSec = 0;
-          profile.xp += 150;
-          profile.level = Math.floor(profile.xp / 200) + 1;
 
           try {
             await interaction.editReply({
               embeds: [buildRocketEmbed(profile)],
+              files: [getAttachment("rocket")],
               components: getRocketComponents(profile)
             });
           } catch (_) {}
         }
-      }, stepIntervalMs);
+      }, 15000);
 
       return;
     }
@@ -542,9 +548,109 @@ client.on("interactionCreate", async interaction => {
     }
   }
 
+  if (interaction.isStringSelectMenu()) {
+    const profile = getProfile(interaction.user.id);
+
+    if (!profile.unlocked) {
+      await interaction.reply({
+        content: "يجب إدخال الرمز الصحيح أولاً لفتح النظام.",
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    if (interaction.customId === "ette_menu") {
+      const selectedValue = interaction.values[0];
+
+      if (selectedValue === "power") {
+        await interaction.reply({
+          embeds: [buildPowerEmbed(profile)],
+          files: [getAttachment(profile.powerBusy ? "loading" : "power")],
+          components: getPowerComponents(profile),
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+
+      if (selectedValue === "rocket") {
+        await interaction.reply({
+          embeds: [buildRocketEmbed(profile)],
+          files: [getAttachment(profile.rocketDetonating ? "loading" : "rocket")],
+          components: getRocketComponents(profile),
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+
+      if (selectedValue === "radio") {
+        await interaction.reply({
+          embeds: [buildRadioEmbed(profile)],
+          files: [getAttachment("radio")],
+          components: getRadioComponents(profile),
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+    }
+
+    if (interaction.customId === "power_city_select") {
+      if (profile.powerBusy) return;
+      profile.selectedCity = interaction.values[0];
+
+      await interaction.update({
+        embeds: [buildPowerEmbed(profile)],
+        files: [getAttachment("power")],
+        components: getPowerComponents(profile)
+      });
+      return;
+    }
+
+    if (interaction.customId === "radio_channel_select") {
+      const chosenChannel = interaction.values[0];
+      profile.radioChannel = chosenChannel;
+
+      if (chosenChannel === "الموجة العسكرية") {
+        profile.radioFreq = "162.40 MHz";
+      } else if (chosenChannel === "موجة الطوارئ المشفرة") {
+        profile.radioFreq = "433.925 MHz";
+      } else {
+        profile.radioFreq = "148.25 MHz";
+      }
+
+      await interaction.update({
+        embeds: [buildRadioEmbed(profile)],
+        files: [getAttachment("radio")],
+        components: getRadioComponents(profile)
+      });
+      return;
+    }
+  }
+
   if (interaction.isModalSubmit()) {
+    const profile = getProfile(interaction.user.id);
+
+    if (interaction.customId === "access_code_modal") {
+      const enteredCode = interaction.fields.getTextInputValue("access_code_input").trim();
+
+      if (enteredCode !== ACCESS_CODE) {
+        await interaction.reply({
+          content: "الرمز غير صحيح. حاول مرة أخرى.",
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+
+      profile.unlocked = true;
+
+      await interaction.update({
+        embeds: [buildMainMenuEmbed()],
+        files: [getAttachment("banner")],
+        components: getMainMenuComponents()
+      });
+      return;
+    }
+
     if (interaction.customId === "radio_transmit_modal") {
-      const profile = getProfile(interaction.user.id);
       const freq = interaction.fields.getTextInputValue("radio_freq_input").trim();
       const msg = interaction.fields.getTextInputValue("radio_msg_input").trim();
 
@@ -553,6 +659,7 @@ client.on("interactionCreate", async interaction => {
 
       await interaction.update({
         embeds: [buildRadioEmbed(profile)],
+        files: [getAttachment("radio")],
         components: getRadioComponents(profile)
       });
       return;
@@ -565,4 +672,3 @@ if (!TOKEN) {
 } else {
   client.login(TOKEN);
 }
-
