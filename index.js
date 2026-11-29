@@ -2,10 +2,12 @@
 const {
   Client,
   GatewayIntentBits,
+  REST,
+  Routes,
+  SlashCommandBuilder,
   EmbedBuilder,
   ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle
+  StringSelectMenuBuilder
 } = require("discord.js");
 
 const client = new Client({
@@ -14,112 +16,88 @@ const client = new Client({
 
 const TOKEN = process.env.DISCORD_TOKEN;
 
+const command = new SlashCommandBuilder()
+  .setName("ette")
+  .setDescription("فتح قائمة الطريق المجهول");
+
 client.once("ready", async () => {
-  console.log(`Unknown Path Online: ${client.user.tag}`);
+  console.log(`Online: ${client.user.tag}`);
 
-  await client.application.commands.set([
-    {
-      name: "panel",
-      description: "فتح لوحة الطريق المجهول"
-    }
-  ]);
+  const rest = new REST({ version: "10" }).setToken(TOKEN);
 
-  console.log("تم تسجيل أمر panel");
+  await rest.put(
+    Routes.applicationCommands(client.user.id),
+    { body: [command.toJSON()] }
+  );
+
+  console.log("ETTE is ready");
 });
 
 client.on("interactionCreate", async interaction => {
   if (interaction.isChatInputCommand()) {
-    if (interaction.commandName !== "panel") return;
+    if (interaction.commandName !== "ette") return;
 
     const embed = new EmbedBuilder()
       .setColor("#990000")
       .setTitle("UNKNOWN PATH")
       .setDescription(
-        "مرحباً بك في مركز العمليات\n" +
-        "اختر النظام المطلوب من القائمة."
+        "مرحباً بك في الطريق المجهول\n\n" +
+        "اختر النظام الذي تريد استخدامه من القائمة."
       )
-      .setFooter({ text: "الطريق المجهول | RP SYSTEM" });
+      .setFooter({ text: "ETTE • SECRET SYSTEM" });
 
-    const row1 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("hack")
-        .setLabel("نظام الهاك")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId("levels")
-        .setLabel("اللفلات")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("power")
-        .setLabel("الكهرباء")
-        .setStyle(ButtonStyle.Danger)
-    );
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId("ette_menu")
+      .setPlaceholder("اختر النظام")
+      .addOptions(
+        { label: "نظام الهاك", value: "hack", emoji: "💻" },
+        { label: "نظام اللفلات", value: "levels", emoji: "⭐" },
+        { label: "قطع كهرباء المدن", value: "power", emoji: "⚡" },
+        { label: "الصاروخ الباليستي الخيالي", value: "rocket", emoji: "🚀" },
+        { label: "راديو الطوارئ", value: "radio", emoji: "📻" },
+        { label: "المخزون", value: "inventory", emoji: "📦" },
+        { label: "المهام السرية", value: "missions", emoji: "🔒" }
+      );
 
-    const row2 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("rocket")
-        .setLabel("الصاروخ الخيالي")
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId("radio")
-        .setLabel("راديو الطوارئ")
-        .setStyle(ButtonStyle.Secondary)
-    );
+    const row = new ActionRowBuilder().addComponents(menu);
 
     await interaction.reply({
       embeds: [embed],
-      components: [row1, row2]
+      components: [row]
     });
   }
 
-  if (interaction.isButton()) {
+  if (interaction.isStringSelectMenu()) {
+    if (interaction.customId !== "ette_menu") return;
+
     const pages = {
       hack: ["نظام الهاك", "محاكاة اختراق خيالية داخل عالم RP."],
-      levels: ["نظام اللفلات", "المستوى الحالي: 1\nنقاط الخبرة: 0"],
-      rocket: ["الصاروخ الباليستي", "تصنيع خيالي بموارد اللعبة فقط."],
-      radio: ["راديو الطوارئ", "حالة الجهاز: جاهز في سيناريو RP."]
+      levels: ["اللفلات", "مستواك: 1\nنقاط الخبرة: 0"],
+      power: ["الكهرباء", "اختر المدينة في سيناريو انقطاع الكهرباء الخيالي:\nلوس سانتوس\nساندي شور\nبوليتو باي"],
+      rocket: ["الصاروخ الباليستي", "نظام تصنيع خيالي يعتمد على موارد اللعبة."],
+      radio: ["راديو الطوارئ", "حالة الجهاز: جاهز."],
+      inventory: ["المخزون", "الموارد الحالية: 0"],
+      missions: ["المهام السرية", "لا توجد مهام جديدة حالياً."]
     };
 
-    if (interaction.customId === "power") {
-      const embed = new EmbedBuilder()
-        .setColor("#990000")
-        .setTitle("نظام الكهرباء")
-        .setDescription("اختر المدينة لبدء حدث انقطاع كهرباء خيالي.");
-
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId("city_ls").setLabel("لوس سانتوس").setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId("city_ss").setLabel("ساندي شور").setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId("city_pb").setLabel("بوليتو باي").setStyle(ButtonStyle.Danger)
-      );
-
-      return interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
-    }
-
-    const cities = {
-      city_ls: "لوس سانتوس",
-      city_ss: "ساندي شور",
-      city_pb: "بوليتو باي"
-    };
-
-    if (cities[interaction.customId]) {
-      return interaction.reply({
-        content: `تم تسجيل حدث انقطاع الكهرباء في ${cities[interaction.customId]} ضمن سيناريو RP.`,
-        ephemeral: true
-      });
-    }
-
-    const page = pages[interaction.customId];
-    if (!page) return;
+    const page = pages[interaction.values[0]];
 
     const embed = new EmbedBuilder()
       .setColor("#990000")
       .setTitle(page[0])
       .setDescription(page[1])
-      .setFooter({ text: "UNKNOWN PATH | RP SYSTEM" });
+      .setFooter({ text: "UNKNOWN PATH • ETTE" });
 
-    await interaction.reply({ embeds: [embed], ephemeral: true });
+    await interaction.reply({
+      embeds: [embed],
+      ephemeral: true
+    });
   }
 });
 
-client.login(TOKEN);
+if (!TOKEN) {
+  console.log("DISCORD_TOKEN is missing");
+} else {
+  client.login(TOKEN);
+}
 
