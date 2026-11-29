@@ -1,4 +1,3 @@
-
 const {
   Client,
   GatewayIntentBits,
@@ -13,35 +12,26 @@ const {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-  AttachmentBuilder,
   MessageFlags
 } = require("discord.js");
-const path = require("path");
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds]
 });
 
 const TOKEN = process.env.DISCORD_TOKEN;
-const ASSETS_DIR = path.join(__dirname, "assets");
 
+// روابط صور مباشرة بديلة عن ملفات مجلد assets (يمكنك استبدال أي رابط بصورتك الخاصة)
 const IMAGES = {
-  banner: { file: "banner.jpg", name: "banner.jpg" },
-  hack: { file: "hack.jpg", name: "hack.jpg" },
-  levels: { file: "levels.jpg", name: "levels.jpg" },
-  power: { file: "power.jpg", name: "power.jpg" },
-  rocket: { file: "rocket.jpg", name: "rocket.jpg" },
-  radio: { file: "radio.jpg", name: "radio.jpg" },
-  inventory: { file: "inventory.jpg", name: "inventory.jpg" },
-  missions: { file: "missions.jpg", name: "missions.jpg" }
+  banner: "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1200&q=80",
+  hack: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=1200&q=80",
+  levels: "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&w=1200&q=80",
+  power: "https://images.unsplash.com/photo-1473341304170-971dccb5ac1e?auto=format&fit=crop&w=1200&q=80",
+  rocket: "https://images.unsplash.com/photo-1517976487492-5750f3195933?auto=format&fit=crop&w=1200&q=80",
+  radio: "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=1200&q=80",
+  inventory: "https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=1200&q=80",
+  missions: "https://images.unsplash.com/photo-1504639725590-34d0984388bd?auto=format&fit=crop&w=1200&q=80"
 };
-
-function createImageAttachment(imgKey) {
-  const item = IMAGES[imgKey];
-  return new AttachmentBuilder(path.join(ASSETS_DIR, item.file), {
-    name: item.name
-  });
-}
 
 // حالة الأنظمة في الذاكرة
 const powerState = {
@@ -96,7 +86,7 @@ function buildPowerEmbed(profile) {
       `المدينة المحددة حالياً: ${profile.selectedCity}\n\n` +
       `حالة المدن:\n${formatPowerStatus()}`
     )
-    .setImage(`attachment://${IMAGES.power.name}`)
+    .setImage(IMAGES.power)
     .setFooter({ text: "UNKNOWN PATH • ETTE" });
 }
 
@@ -164,7 +154,7 @@ function buildRocketEmbed(profile) {
       `${reqText}\n\n` +
       `${statusText}`
     )
-    .setImage(`attachment://${IMAGES.rocket.name}`)
+    .setImage(IMAGES.rocket)
     .setFooter({ text: "UNKNOWN PATH • ETTE" });
 }
 
@@ -200,7 +190,7 @@ function buildRadioEmbed(profile) {
       `حالة الجهاز: جاهز\n` +
       `آخر بث: ${profile.lastRadioMessage}`
     )
-    .setImage(`attachment://${IMAGES.radio.name}`)
+    .setImage(IMAGES.radio)
     .setFooter({ text: "UNKNOWN PATH • ETTE" });
 }
 
@@ -265,8 +255,6 @@ client.on("interactionCreate", async interaction => {
   if (interaction.isChatInputCommand()) {
     if (interaction.commandName !== "ette") return;
 
-    const bannerAttachment = createImageAttachment("banner");
-
     const embed = new EmbedBuilder()
       .setColor("#990000")
       .setTitle("UNKNOWN PATH")
@@ -274,7 +262,7 @@ client.on("interactionCreate", async interaction => {
         "مرحباً بك في الطريق المجهول\n\n" +
         "اختر النظام الذي تريد استخدامه من القائمة."
       )
-      .setImage(`attachment://${IMAGES.banner.name}`)
+      .setImage(IMAGES.banner)
       .setFooter({ text: "ETTE • SECRET SYSTEM" });
 
     const menu = new StringSelectMenuBuilder()
@@ -294,7 +282,6 @@ client.on("interactionCreate", async interaction => {
 
     await interaction.reply({
       embeds: [embed],
-      files: [bannerAttachment],
       components: [row]
     });
     return;
@@ -309,7 +296,6 @@ client.on("interactionCreate", async interaction => {
       if (selectedValue === "power") {
         await interaction.reply({
           embeds: [buildPowerEmbed(profile)],
-          files: [createImageAttachment("power")],
           components: getPowerComponents(profile),
           flags: MessageFlags.Ephemeral
         });
@@ -319,7 +305,6 @@ client.on("interactionCreate", async interaction => {
       if (selectedValue === "rocket") {
         await interaction.reply({
           embeds: [buildRocketEmbed(profile)],
-          files: [createImageAttachment("rocket")],
           components: getRocketComponents(profile),
           flags: MessageFlags.Ephemeral
         });
@@ -329,7 +314,6 @@ client.on("interactionCreate", async interaction => {
       if (selectedValue === "radio") {
         await interaction.reply({
           embeds: [buildRadioEmbed(profile)],
-          files: [createImageAttachment("radio")],
           components: getRadioComponents(profile),
           flags: MessageFlags.Ephemeral
         });
@@ -352,18 +336,15 @@ client.on("interactionCreate", async interaction => {
       const page = pages[selectedValue];
       if (!page || !IMAGES[selectedValue]) return;
 
-      const sectionAttachment = createImageAttachment(selectedValue);
-
       const embed = new EmbedBuilder()
         .setColor("#990000")
         .setTitle(page[0])
         .setDescription(page[1])
-        .setImage(`attachment://${IMAGES[selectedValue].name}`)
+        .setImage(IMAGES[selectedValue])
         .setFooter({ text: "UNKNOWN PATH • ETTE" });
 
       await interaction.reply({
         embeds: [embed],
-        files: [sectionAttachment],
         flags: MessageFlags.Ephemeral
       });
       return;
@@ -373,7 +354,6 @@ client.on("interactionCreate", async interaction => {
       profile.selectedCity = interaction.values[0];
       await interaction.update({
         embeds: [buildPowerEmbed(profile)],
-        files: [createImageAttachment("power")],
         components: getPowerComponents(profile)
       });
       return;
@@ -393,7 +373,6 @@ client.on("interactionCreate", async interaction => {
 
       await interaction.update({
         embeds: [buildRadioEmbed(profile)],
-        files: [createImageAttachment("radio")],
         components: getRadioComponents(profile)
       });
       return;
@@ -407,7 +386,6 @@ client.on("interactionCreate", async interaction => {
       powerState[profile.selectedCity] = false;
       await interaction.update({
         embeds: [buildPowerEmbed(profile)],
-        files: [createImageAttachment("power")],
         components: getPowerComponents(profile)
       });
       return;
@@ -417,7 +395,6 @@ client.on("interactionCreate", async interaction => {
       powerState[profile.selectedCity] = true;
       await interaction.update({
         embeds: [buildPowerEmbed(profile)],
-        files: [createImageAttachment("power")],
         components: getPowerComponents(profile)
       });
       return;
@@ -439,7 +416,6 @@ client.on("interactionCreate", async interaction => {
 
       await interaction.update({
         embeds: [buildRocketEmbed(profile)],
-        files: [createImageAttachment("rocket")],
         components: getRocketComponents(profile)
       });
       return;
@@ -453,7 +429,6 @@ client.on("interactionCreate", async interaction => {
 
       await interaction.update({
         embeds: [buildRocketEmbed(profile)],
-        files: [createImageAttachment("rocket")],
         components: getRocketComponents(profile)
       });
       return;
@@ -484,7 +459,6 @@ client.on("interactionCreate", async interaction => {
 
       await interaction.update({
         embeds: [buildRocketEmbed(profile)],
-        files: [createImageAttachment("rocket")],
         components: getRocketComponents(profile)
       });
 
@@ -513,7 +487,6 @@ client.on("interactionCreate", async interaction => {
           try {
             await interaction.editReply({
               embeds: [buildRocketEmbed(profile)],
-              files: [createImageAttachment("rocket")],
               components: getRocketComponents(profile)
             });
           } catch (_) {
@@ -531,7 +504,6 @@ client.on("interactionCreate", async interaction => {
           try {
             await interaction.editReply({
               embeds: [buildRocketEmbed(profile)],
-              files: [createImageAttachment("rocket")],
               components: getRocketComponents(profile)
             });
           } catch (_) {}
@@ -581,7 +553,6 @@ client.on("interactionCreate", async interaction => {
 
       await interaction.update({
         embeds: [buildRadioEmbed(profile)],
-        files: [createImageAttachment("radio")],
         components: getRadioComponents(profile)
       });
       return;
@@ -594,3 +565,4 @@ if (!TOKEN) {
 } else {
   client.login(TOKEN);
 }
+
