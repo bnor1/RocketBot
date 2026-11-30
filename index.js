@@ -73,12 +73,16 @@ function footer(embed) {
 }
 
 function canOperate(interaction) {
-  if (!interaction.inGuild() || !interaction.member) return false;
+  if (!interaction.inGuild() || !interaction.guild || !interaction.member) return false;
 
   const isOwner = interaction.guild.ownerId === interaction.user.id;
+
   const hasManagerPermission =
     interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ||
     interaction.memberPermissions?.has(PermissionFlagsBits.Administrator);
+
+  return isOwner || hasManagerPermission;
+}
   const memberRoles = interaction.member.roles;
   const hasNooseRole = NOOSE_ROLE_ID && (
     memberRoles?.cache?.has(NOOSE_ROLE_ID) ||
