@@ -1,4 +1,5 @@
 
+
 const {
   Client,
   GatewayIntentBits,
@@ -21,7 +22,53 @@ const fs = require("fs");
 const path = require("path");
 
 // ===============================
-// UNKNOWN PATH SETTINGS
+// IMAGES
+// ===============================
+
+const ASSETS = {
+  main: path.join(__dirname, "assets", "main.jpg"),
+  keypad: path.join(__dirname, "assets", "keypad.jpg"),
+  warning: path.join(__dirname, "assets", "warning.jpg"),
+  terminal: path.join(__dirname, "assets", "terminal.jpg"),
+  rocket: path.join(__dirname, "assets", "rocket.jpg")
+};
+
+function imageFile(name) {
+  if (!ASSETS[name] || !fs.existsSync(ASSETS[name])) {
+    throw new Error(`Image not found: ${name}`);
+  }
+
+  return {
+    attachment: ASSETS[name],
+    name: `${name}.jpg`
+  };
+}
+
+// إرسال واجهة بصورة
+async function updateView(interaction, embed, components, imageName = null) {
+  const payload = {
+    embeds: [embed],
+    components,
+    attachments: [],
+    files: imageName ? [imageFile(imageName)] : []
+  };
+
+  return interaction.update(payload);
+}
+
+async function replyView(interaction, embed, components, imageName = null) {
+  const payload = {
+    embeds: [embed],
+    components,
+    flags: MessageFlags.Ephemeral,
+    files: imageName ? [imageFile(imageName)] : []
+  };
+
+  return interaction.reply(payload);
+}
+
+// ===============================
+// SETTINGS
 // ===============================
 
 const TOKEN = process.env.DISCORD_TOKEN;
@@ -67,9 +114,22 @@ function defaultData() {
 function loadData() {
   try {
     if (fs.existsSync(DATA_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+      const defaults = defaultData();
+
       return {
-        ...defaultData(),
-        ...JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))
+        ...defaults,
+        ...saved,
+        powerState: {
+          ...defaults.powerState,
+          ...(saved.powerState || {})
+        },
+        project: {
+          ...defaults.project,
+          ...(saved.project || {})
+        },
+        profiles: saved.profiles || {},
+        lastGlobalAlert: saved.lastGlobalAlert || {}
       };
     }
   } catch (error) {
@@ -104,6 +164,7 @@ function getProfile(userId) {
       inventory: {},
       pendingAction: null
     };
+
     saveData();
   }
 
@@ -167,6 +228,7 @@ function progressBar(percent) {
 function resourceList(inventory) {
   return RESOURCE_KEYS.map(key => {
     const item = RESOURCES[key];
+
     return `${item.emoji} **${item.name}:** ${inventory[key] || 0}`;
   }).join("\n");
 }
@@ -226,6 +288,7 @@ function panelEmbed() {
         "جميع الأنظمة تعمل داخل محاكاة السيرفر.\n\n" +
         "اضغط على زر الدخول للوصول إلى الواجهة الخاصة بك."
       )
+      .setImage("attachment://main.jpg")
       .addFields(
         {
           name: "حالة المنظومة",
@@ -251,6 +314,21 @@ function lockedEmbed() {
         "تم قفل واجهة التحكم.\n" +
         "أدخل رمز الوصول للمتابعة."
       )
+      .setImage("attachment://keypad.jpg")
+  );
+}
+
+function warningEmbed() {
+  return footer(
+    new EmbedBuilder()
+      .setColor("#cc0000")
+      .setTitle("ACCESS DENIED")
+      .setDescription(
+        "تم رفض الوصول إلى المنظومة.\n\n" +
+        "رمز الدخول غير صحيح.\n" +
+        "يرجى المحاولة مرة أخرى."
+      )
+      .setImage("attachment://warning.jpg")
   );
 }
 
@@ -264,6 +342,7 @@ function mainMenuEmbed() {
         "تم فتح منظومة ETTE.\n\n" +
         "اختر القسم المطلوب من القائمة."
       )
+      .setImage("attachment://terminal.jpg")
   );
 }
 
@@ -322,6 +401,7 @@ function rocketEmbed() {
         "\n\n" +
         `**عدد المساهمين:** ${Object.keys(data.project.contributors).length}`
       )
+      .setImage("attachment://rocket.jpg")
       .setTimestamp()
   );
 }
@@ -338,6 +418,18 @@ function personalInventoryEmbed(profile) {
   );
 }
 
+function nooseEmbed() {
+  return footer(
+    new EmbedBuilder()
+      .setColor("#990000")
+      .setTitle("NOOSE SOS")
+      .setDescription(
+        "مركز الإنذار العام.\n\n" +
+        "يمكن للمصرح لهم إرسال تنبيه محاكاة إلى أعضاء السيرفر."
+      )
+  );
+}
+
 // ===============================
 // COMPONENTS
 // ===============================
@@ -349,6 +441,18 @@ function panelComponents() {
         .setCustomId("open_access_modal")
         .setLabel("دخول المنظومة")
         .setEmoji("🔐")
+        .setStyle(ButtonStyle.Danger)
+    )
+  ];
+}
+
+function accessComponents() {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("open_access_modal")
+        .setLabel("إدخال رمز الوصول")
+        .setEmoji("🔑")
         .setStyle(ButtonStyle.Danger)
     )
   ];
@@ -522,18 +626,6 @@ function rocketConfirmComponents() {
   ];
 }
 
-function nooseEmbed() {
-  return footer(
-    new EmbedBuilder()
-      .setColor("#990000")
-      .setTitle("NOOSE SOS")
-      .setDescription(
-        "مركز الإنذار العام.\n\n" +
-        "يمكن للمصرح لهم إرسال تنبيه محاكاة إلى أعضاء السيرفر."
-      )
-  );
-}
-
 // ===============================
 // MODALS
 // ===============================
@@ -600,14 +692,12 @@ async function ensurePermanentPanel() {
 
     let panelMessage = null;
 
-    // Try saved message ID first
     if (data.panelMessageId) {
       panelMessage = await channel.messages
         .fetch(data.panelMessageId)
         .catch(() => null);
     }
 
-    // If the ID is missing, search recent bot messages
     if (!panelMessage) {
       const recent = await channel.messages.fetch({ limit: 50 });
 
@@ -622,6 +712,8 @@ async function ensurePermanentPanel() {
     const payload = {
       embeds: [panelEmbed()],
       components: panelComponents(),
+      attachments: [],
+      files: [imageFile("main")],
       allowedMentions: { parse: [] }
     };
 
@@ -677,18 +769,12 @@ client.on("interactionCreate", async interaction => {
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName !== "ette") return;
 
-      await interaction.reply({
-        embeds: [lockedEmbed()],
-        components: [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId("open_access_modal")
-              .setLabel("إدخال رمز الوصول")
-              .setStyle(ButtonStyle.Danger)
-          )
-        ],
-        flags: MessageFlags.Ephemeral
-      });
+      await replyView(
+        interaction,
+        lockedEmbed(),
+        accessComponents(),
+        "keypad"
+      );
 
       return;
     }
@@ -698,15 +784,31 @@ client.on("interactionCreate", async interaction => {
       const profile = getProfile(interaction.user.id);
 
       if (interaction.customId === "open_access_modal") {
-        await interaction.showModal(accessModal());
+        const isAccessScreen = interaction.message?.embeds?.some(
+          embed => embed.title === "UNKNOWN PATH // SECURE ACCESS"
+        );
+
+        if (isAccessScreen) {
+          await interaction.showModal(accessModal());
+        } else {
+          await replyView(
+            interaction,
+            lockedEmbed(),
+            accessComponents(),
+            "keypad"
+          );
+        }
+
         return;
       }
 
       if (interaction.customId === "back_to_menu") {
-        await interaction.update({
-          embeds: [mainMenuEmbed()],
-          components: mainMenuComponents()
-        });
+        await updateView(
+          interaction,
+          mainMenuEmbed(),
+          mainMenuComponents(),
+          "terminal"
+        );
         return;
       }
 
@@ -728,10 +830,11 @@ client.on("interactionCreate", async interaction => {
 
         saveData();
 
-        await interaction.update({
-          embeds: [powerEmbed(profile)],
-          components: powerComponents(profile)
-        });
+        await updateView(
+          interaction,
+          powerEmbed(profile),
+          powerComponents(profile)
+        );
 
         return;
       }
@@ -775,24 +878,27 @@ client.on("interactionCreate", async interaction => {
 
         saveData();
 
-        await interaction.update({
-          embeds: [
-            rocketEmbed().setDescription(
-              rocketEmbed().data.description +
-              `\n\n🎉 **حصلت على:** ${RESOURCES[key].emoji} ${RESOURCES[key].name}`
-            )
-          ],
-          components: rocketComponents()
-        });
+        const embed = rocketEmbed().setDescription(
+          rocketEmbed().data.description +
+          `\n\n🎉 **حصلت على:** ${RESOURCES[key].emoji} ${RESOURCES[key].name}`
+        );
+
+        await updateView(
+          interaction,
+          embed,
+          rocketComponents(),
+          "rocket"
+        );
 
         return;
       }
 
       // PERSONAL INVENTORY
       if (interaction.customId === "rocket_inventory") {
-        await interaction.update({
-          embeds: [personalInventoryEmbed(profile)],
-          components: [
+        await updateView(
+          interaction,
+          personalInventoryEmbed(profile),
+          [
             new ActionRowBuilder().addComponents(
               new ButtonBuilder()
                 .setCustomId("rocket_back")
@@ -800,16 +906,19 @@ client.on("interactionCreate", async interaction => {
                 .setStyle(ButtonStyle.Secondary)
             )
           ]
-        });
+        );
 
         return;
       }
 
       if (interaction.customId === "rocket_back") {
-        await interaction.update({
-          embeds: [rocketEmbed()],
-          components: rocketComponents()
-        });
+        await updateView(
+          interaction,
+          rocketEmbed(),
+          rocketComponents(),
+          "rocket"
+        );
+
         return;
       }
 
@@ -831,29 +940,31 @@ client.on("interactionCreate", async interaction => {
           return;
         }
 
-        await interaction.update({
-          embeds: [
-            footer(
-              new EmbedBuilder()
-                .setColor("#990000")
-                .setTitle("🚀 تأكيد إطلاق المحاكاة")
-                .setDescription(
-                  "اكتملت متطلبات المشروع الخيالي.\n\n" +
-                  "هل تريد تأكيد إطلاق الحدث داخل السيرفر؟"
-                )
-            )
-          ],
-          components: rocketConfirmComponents()
-        });
+        await updateView(
+          interaction,
+          footer(
+            new EmbedBuilder()
+              .setColor("#990000")
+              .setTitle("🚀 تأكيد إطلاق المحاكاة")
+              .setDescription(
+                "اكتملت متطلبات المشروع الخيالي.\n\n" +
+                "هل تريد تأكيد إطلاق الحدث داخل السيرفر؟"
+              )
+          ),
+          rocketConfirmComponents()
+        );
 
         return;
       }
 
       if (interaction.customId === "rocket_launch_cancel") {
-        await interaction.update({
-          embeds: [rocketEmbed()],
-          components: rocketComponents()
-        });
+        await updateView(
+          interaction,
+          rocketEmbed(),
+          rocketComponents(),
+          "rocket"
+        );
+
         return;
       }
 
@@ -885,8 +996,8 @@ client.on("interactionCreate", async interaction => {
             .setDescription(
               "**تم إطلاق حدث المحاكاة بنجاح!**\n\n" +
               `**رقم العملية:** #${data.project.operationNumber}\n` +
-              `**الحالة:** اكتملت المحاكاة\n` +
-              `**نسبة المشروع:** 100%\n` +
+              "**الحالة:** اكتملت المحاكاة\n" +
+              "**نسبة المشروع:** 100%\n" +
               `**المساهمون:** ${Object.keys(data.project.contributors).length}\n\n` +
               "هذا حدث خيالي داخل نظام RP فقط."
             )
@@ -899,10 +1010,12 @@ client.on("interactionCreate", async interaction => {
           await channel.send({ embeds: [announcement] });
         }
 
-        await interaction.update({
-          embeds: [rocketEmbed()],
-          components: rocketComponents()
-        });
+        await updateView(
+          interaction,
+          rocketEmbed(),
+          rocketComponents(),
+          "rocket"
+        );
 
         return;
       }
@@ -917,18 +1030,17 @@ client.on("interactionCreate", async interaction => {
           return;
         }
 
-        await interaction.update({
-          embeds: [
-            footer(
-              new EmbedBuilder()
-                .setColor("#990000")
-                .setTitle("تأكيد التنبيه العام")
-                .setDescription(
-                  "هل تريد إرسال إعلان محاكاة إلى أعضاء السيرفر؟"
-                )
-            )
-          ],
-          components: [
+        await updateView(
+          interaction,
+          footer(
+            new EmbedBuilder()
+              .setColor("#990000")
+              .setTitle("تأكيد التنبيه العام")
+              .setDescription(
+                "هل تريد إرسال إعلان محاكاة إلى أعضاء السيرفر؟"
+              )
+          ),
+          [
             new ActionRowBuilder().addComponents(
               new ButtonBuilder()
                 .setCustomId("noose_confirm_global")
@@ -941,15 +1053,16 @@ client.on("interactionCreate", async interaction => {
                 .setStyle(ButtonStyle.Secondary)
             )
           ]
-        });
+        );
 
         return;
       }
 
       if (interaction.customId === "noose_cancel_global") {
-        await interaction.update({
-          embeds: [nooseEmbed()],
-          components: [
+        await updateView(
+          interaction,
+          nooseEmbed(),
+          [
             new ActionRowBuilder().addComponents(
               new ButtonBuilder()
                 .setCustomId("noose_alert_btn")
@@ -962,7 +1075,7 @@ client.on("interactionCreate", async interaction => {
                 .setStyle(ButtonStyle.Secondary)
             )
           ]
-        });
+        );
 
         return;
       }
@@ -1014,9 +1127,10 @@ client.on("interactionCreate", async interaction => {
         data.lastGlobalAlert[interaction.guildId] = now;
         saveData();
 
-        await interaction.update({
-          embeds: [nooseEmbed()],
-          components: [
+        await updateView(
+          interaction,
+          nooseEmbed(),
+          [
             new ActionRowBuilder().addComponents(
               new ButtonBuilder()
                 .setCustomId("noose_alert_btn")
@@ -1029,7 +1143,7 @@ client.on("interactionCreate", async interaction => {
                 .setStyle(ButtonStyle.Secondary)
             )
           ]
-        });
+        );
 
         return;
       }
@@ -1043,33 +1157,38 @@ client.on("interactionCreate", async interaction => {
         const selected = interaction.values[0];
 
         if (selected === "power") {
-          await interaction.update({
-            embeds: [powerEmbed(profile)],
-            components: powerComponents(profile)
-          });
+          await updateView(
+            interaction,
+            powerEmbed(profile),
+            powerComponents(profile)
+          );
           return;
         }
 
         if (selected === "radio") {
-          await interaction.update({
-            embeds: [radioEmbed(profile)],
-            components: radioComponents(profile)
-          });
+          await updateView(
+            interaction,
+            radioEmbed(profile),
+            radioComponents(profile)
+          );
           return;
         }
 
         if (selected === "rocket") {
-          await interaction.update({
-            embeds: [rocketEmbed()],
-            components: rocketComponents()
-          });
+          await updateView(
+            interaction,
+            rocketEmbed(),
+            rocketComponents(),
+            "rocket"
+          );
           return;
         }
 
         if (selected === "noose") {
-          await interaction.update({
-            embeds: [nooseEmbed()],
-            components: [
+          await updateView(
+            interaction,
+            nooseEmbed(),
+            [
               new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
                   .setCustomId("noose_alert_btn")
@@ -1082,7 +1201,7 @@ client.on("interactionCreate", async interaction => {
                   .setStyle(ButtonStyle.Secondary)
               )
             ]
-          });
+          );
           return;
         }
       }
@@ -1091,10 +1210,11 @@ client.on("interactionCreate", async interaction => {
       if (interaction.customId === "power_city_select") {
         profile.selectedCity = interaction.values[0];
 
-        await interaction.update({
-          embeds: [powerEmbed(profile)],
-          components: powerComponents(profile)
-        });
+        await updateView(
+          interaction,
+          powerEmbed(profile),
+          powerComponents(profile)
+        );
 
         return;
       }
@@ -1115,10 +1235,11 @@ client.on("interactionCreate", async interaction => {
 
         saveData();
 
-        await interaction.update({
-          embeds: [radioEmbed(profile)],
-          components: radioComponents(profile)
-        });
+        await updateView(
+          interaction,
+          radioEmbed(profile),
+          radioComponents(profile)
+        );
 
         return;
       }
@@ -1145,6 +1266,7 @@ client.on("interactionCreate", async interaction => {
         }
 
         profile.inventory[key]--;
+
         data.project.inventory[key] =
           (data.project.inventory[key] || 0) + 1;
 
@@ -1153,15 +1275,17 @@ client.on("interactionCreate", async interaction => {
 
         saveData();
 
-        await interaction.update({
-          embeds: [
-            rocketEmbed().setDescription(
-              rocketEmbed().data.description +
-              `\n\n✅ تم إيداع ${RESOURCES[key].name} في مستودع المشروع.`
-            )
-          ],
-          components: rocketComponents()
-        });
+        const embed = rocketEmbed().setDescription(
+          rocketEmbed().data.description +
+          `\n\n✅ تم إيداع ${RESOURCES[key].name} في مستودع المشروع.`
+        );
+
+        await updateView(
+          interaction,
+          embed,
+          rocketComponents(),
+          "rocket"
+        );
 
         return;
       }
@@ -1175,18 +1299,21 @@ client.on("interactionCreate", async interaction => {
           .trim();
 
         if (entered !== ACCESS_CODE) {
-          await interaction.reply({
-            content: "رمز الوصول غير صحيح. تم رفض الدخول.",
-            flags: MessageFlags.Ephemeral
-          });
+          await replyView(
+            interaction,
+            warningEmbed(),
+            accessComponents(),
+            "warning"
+          );
           return;
         }
 
-        await interaction.reply({
-          embeds: [mainMenuEmbed()],
-          components: mainMenuComponents(),
-          flags: MessageFlags.Ephemeral
-        });
+        await replyView(
+          interaction,
+          mainMenuEmbed(),
+          mainMenuComponents(),
+          "terminal"
+        );
 
         return;
       }
@@ -1208,11 +1335,11 @@ client.on("interactionCreate", async interaction => {
 
         saveData();
 
-        await interaction.reply({
-          embeds: [radioEmbed(profile)],
-          components: radioComponents(profile),
-          flags: MessageFlags.Ephemeral
-        });
+        await replyView(
+          interaction,
+          radioEmbed(profile),
+          radioComponents(profile)
+        );
 
         return;
       }
