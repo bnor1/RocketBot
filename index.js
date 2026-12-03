@@ -1,5 +1,6 @@
 
 
+
 const {
   Client,
   GatewayIntentBits,
@@ -44,27 +45,22 @@ function imageFile(name) {
   };
 }
 
-// إرسال واجهة بصورة
 async function updateView(interaction, embed, components, imageName = null) {
-  const payload = {
+  return interaction.update({
     embeds: [embed],
     components,
     attachments: [],
     files: imageName ? [imageFile(imageName)] : []
-  };
-
-  return interaction.update(payload);
+  });
 }
 
 async function replyView(interaction, embed, components, imageName = null) {
-  const payload = {
+  return interaction.reply({
     embeds: [embed],
     components,
     flags: MessageFlags.Ephemeral,
     files: imageName ? [imageFile(imageName)] : []
-  };
-
-  return interaction.reply(payload);
+  });
 }
 
 // ===============================
@@ -78,8 +74,14 @@ const ACCESS_CODE = process.env.ACCESS_CODE || "8.8.8.8";
 
 const GLOBAL_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 const COLLECT_COOLDOWN_MS = 5 * 60 * 1000;
+const DM_ALERT_COOLDOWN_MS = 10 * 60 * 1000;
+const DM_DELAY_MS = 1000;
+const MAX_DM_RECIPIENTS = 500;
 
 const DATA_FILE = path.join(__dirname, "data.json");
+
+// تأكيدات التحذير المعلقة
+const pendingDmAlerts = new Map();
 
 const client = new Client({
   intents: [
@@ -107,7 +109,9 @@ function defaultData() {
       launched: false,
       operationNumber: 1000
     },
-    lastGlobalAlert: {}
+    lastGlobalAlert: {},
+    dmSubscribers: {},
+    lastDmAlert: {}
   };
 }
 
@@ -129,7 +133,9 @@ function loadData() {
           ...(saved.project || {})
         },
         profiles: saved.profiles || {},
-        lastGlobalAlert: saved.lastGlobalAlert || {}
+        lastGlobalAlert: saved.lastGlobalAlert || {},
+        dmSubscribers: saved.dmSubscribers || {},
+        lastDmAlert: saved.lastDmAlert || {}
       };
     }
   } catch (error) {
@@ -425,7 +431,8 @@ function nooseEmbed() {
       .setTitle("NOOSE SOS")
       .setDescription(
         "مركز الإنذار العام.\n\n" +
-        "يمكن للمصرح لهم إرسال تنبيه محاكاة إلى أعضاء السيرفر."
+        "يمكن للمصرح لهم إرسال تنبيه عام أو تحذير خاص للمشتركين.\n\n" +
+        `**عدد المشتركين في تنبيهات الخاص:** ${Object.keys(data.dmSubscribers).length}`
       )
   );
 }
@@ -562,9 +569,8 @@ function radioComponents(profile) {
 }
 
 function rocketComponents() {
-  const percent = getProjectProgress();
   const ready =
-    percent >= 100 && !data.project.launched;
+    getProjectProgress() >= 100 && !data.project.launched;
 
   const resourceSelect = new StringSelectMenuBuilder()
     .setCustomId("rocket_deposit_select")
@@ -626,6 +632,60 @@ function rocketConfirmComponents() {
   ];
 }
 
+function nooseComponents(userId) {
+  const subscribed = Boolean(data.dmSubscribers[userId]);
+
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("noose_alert_btn")
+        .setLabel("إرسال تنبيه عام")
+        .setStyle(ButtonStyle.Danger),
+
+      new ButtonBuilder()
+        .setCustomId("noose_dm_btn")
+        .setLabel("تحذير خاص للمشتركين")
+        .setStyle(ButtonStyle.Primary)
+    ),
+
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("noose_subscribe")
+        .setLabel(
+          subscribed
+            ? "إلغاء اشتراك التنبيهات"
+            : "استلام تنبيهات الخاص"
+        )
+        .setStyle(
+          subscribed
+            ? ButtonStyle.Secondary
+            : ButtonStyle.Success
+        ),
+
+      new ButtonBuilder()
+        .setCustomId("back_to_menu")
+        .setLabel("الرئيسية")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  ];
+}
+
+function nooseConfirmDmComponents() {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("noose_dm_confirm")
+        .setLabel("تأكيد الإرسال")
+        .setStyle(ButtonStyle.Danger),
+
+      new ButtonBuilder()
+        .setCustomId("noose_dm_cancel")
+        .setLabel("إلغاء")
+        .setStyle(ButtonStyle.Secondary)
+    )
+  ];
+}
+
 // ===============================
 // MODALS
 // ===============================
@@ -671,6 +731,35 @@ function radioModal(profile) {
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(freq),
+    new ActionRowBuilder().addComponents(message)
+  );
+
+  return modal;
+}
+
+function nooseDmModal() {
+  const modal = new ModalBuilder()
+    .setCustomId("noose_dm_modal")
+    .setTitle("NOOSE SOS // PRIVATE ALERT");
+
+  const title = new TextInputBuilder()
+    .setCustomId("noose_dm_title")
+    .setLabel("عنوان التحذير")
+    .setPlaceholder("تحذير أمني عاجل")
+    .setStyle(TextInputStyle.Short)
+    .setMaxLength(100)
+    .setRequired(true);
+
+  const message = new TextInputBuilder()
+    .setCustomId("noose_dm_message")
+    .setLabel("نص التحذير")
+    .setPlaceholder("اكتب التحذير هنا...")
+    .setStyle(TextInputStyle.Paragraph)
+    .setMaxLength(1000)
+    .setRequired(true);
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(title),
     new ActionRowBuilder().addComponents(message)
   );
 
@@ -809,6 +898,153 @@ client.on("interactionCreate", async interaction => {
           mainMenuComponents(),
           "terminal"
         );
+        return;
+      }
+
+      // NOOSE: SUBSCRIBE / UNSUBSCRIBE
+      if (interaction.customId === "noose_subscribe") {
+        if (data.dmSubscribers[interaction.user.id]) {
+          delete data.dmSubscribers[interaction.user.id];
+        } else {
+          data.dmSubscribers[interaction.user.id] = {
+            guildId: interaction.guildId,
+            joinedAt: Date.now()
+          };
+        }
+
+        saveData();
+
+        await updateView(
+          interaction,
+          nooseEmbed(),
+          nooseComponents(interaction.user.id)
+        );
+
+        return;
+      }
+
+      // NOOSE: OPEN PRIVATE ALERT FORM
+      if (interaction.customId === "noose_dm_btn") {
+        if (!canOperate(interaction)) {
+          await interaction.reply({
+            content: "ليس لديك تصريح لإرسال التحذيرات.",
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        await interaction.showModal(nooseDmModal());
+        return;
+      }
+
+      // NOOSE: CANCEL PRIVATE ALERT
+      if (interaction.customId === "noose_dm_cancel") {
+        pendingDmAlerts.delete(interaction.user.id);
+
+        await interaction.update({
+          content: "تم إلغاء إرسال التحذير.",
+          embeds: [],
+          components: []
+        });
+
+        return;
+      }
+
+      // NOOSE: CONFIRM PRIVATE ALERT
+      if (interaction.customId === "noose_dm_confirm") {
+        if (!canOperate(interaction)) {
+          await interaction.reply({
+            content: "ليس لديك تصريح لإرسال التحذيرات.",
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        const pending = pendingDmAlerts.get(interaction.user.id);
+
+        if (!pending || pending.guildId !== interaction.guildId) {
+          await interaction.reply({
+            content: "انتهت صلاحية طلب التحذير. أعد كتابة التحذير.",
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        const now = Date.now();
+        const previous = data.lastDmAlert[interaction.guildId] || 0;
+        const remaining = DM_ALERT_COOLDOWN_MS - (now - previous);
+
+        if (remaining > 0) {
+          await interaction.reply({
+            content: `انتظر ${Math.ceil(remaining / 1000)} ثانية قبل إرسال تحذير آخر.`,
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        pendingDmAlerts.delete(interaction.user.id);
+
+        await interaction.update({
+          content: "بدأ إرسال التحذير للمشتركين. يرجى الانتظار...",
+          embeds: [],
+          components: []
+        });
+
+        const recipientIds = Object.entries(data.dmSubscribers)
+          .filter(([, info]) => info?.guildId === interaction.guildId)
+          .map(([userId]) => userId)
+          .slice(0, MAX_DM_RECIPIENTS);
+
+        let sent = 0;
+        let failed = 0;
+
+        const alertEmbed = footer(
+          new EmbedBuilder()
+            .setColor("#cc0000")
+            .setTitle(`🚨 ${pending.title}`)
+            .setDescription(pending.message)
+            .addFields({
+              name: "الجهة المرسلة",
+              value: "NOOSE SOS • UNKNOWN PATH"
+            })
+            .setTimestamp()
+        );
+
+        for (const userId of recipientIds) {
+          try {
+            const user = await client.users.fetch(userId);
+            await user.send({ embeds: [alertEmbed] });
+            sent++;
+          } catch (error) {
+            failed++;
+          }
+
+          await new Promise(resolve => setTimeout(resolve, DM_DELAY_MS));
+        }
+
+        data.lastDmAlert[interaction.guildId] = Date.now();
+        saveData();
+
+        const totalSubscribers = Object.values(data.dmSubscribers)
+          .filter(info => info?.guildId === interaction.guildId)
+          .length;
+
+        const notProcessed = Math.max(
+          0,
+          totalSubscribers - recipientIds.length
+        );
+
+        await interaction.followUp({
+          content:
+            "🚨 **تقرير إرسال التحذير الخاص**\n\n" +
+            `✅ تم الإرسال: ${sent}\n` +
+            `❌ تعذر الإرسال: ${failed}\n` +
+            `📨 عدد المستهدفين: ${recipientIds.length}\n` +
+            `⏭️ لم تتم معالجتهم بسبب حد الدفعة: ${notProcessed}\n\n` +
+            "الإرسال مخصص لمن اختاروا الاشتراك فقط. وقد يتعذر الوصول لمن أغلقوا الرسائل الخاصة.",
+          flags: MessageFlags.Ephemeral
+        });
+
         return;
       }
 
@@ -1020,7 +1256,7 @@ client.on("interactionCreate", async interaction => {
         return;
       }
 
-      // NOOSE SOS ALERT
+      // NOOSE: GLOBAL ALERT
       if (interaction.customId === "noose_alert_btn") {
         if (!canOperate(interaction)) {
           await interaction.reply({
@@ -1062,19 +1298,7 @@ client.on("interactionCreate", async interaction => {
         await updateView(
           interaction,
           nooseEmbed(),
-          [
-            new ActionRowBuilder().addComponents(
-              new ButtonBuilder()
-                .setCustomId("noose_alert_btn")
-                .setLabel("إرسال تنبيه RP")
-                .setStyle(ButtonStyle.Danger),
-
-              new ButtonBuilder()
-                .setCustomId("back_to_menu")
-                .setLabel("الرئيسية")
-                .setStyle(ButtonStyle.Secondary)
-            )
-          ]
+          nooseComponents(interaction.user.id)
         );
 
         return;
@@ -1130,19 +1354,7 @@ client.on("interactionCreate", async interaction => {
         await updateView(
           interaction,
           nooseEmbed(),
-          [
-            new ActionRowBuilder().addComponents(
-              new ButtonBuilder()
-                .setCustomId("noose_alert_btn")
-                .setLabel("إرسال تنبيه RP")
-                .setStyle(ButtonStyle.Danger),
-
-              new ButtonBuilder()
-                .setCustomId("back_to_menu")
-                .setLabel("الرئيسية")
-                .setStyle(ButtonStyle.Secondary)
-            )
-          ]
+          nooseComponents(interaction.user.id)
         );
 
         return;
@@ -1188,19 +1400,7 @@ client.on("interactionCreate", async interaction => {
           await updateView(
             interaction,
             nooseEmbed(),
-            [
-              new ActionRowBuilder().addComponents(
-                new ButtonBuilder()
-                  .setCustomId("noose_alert_btn")
-                  .setLabel("إرسال تنبيه RP")
-                  .setStyle(ButtonStyle.Danger),
-
-                new ButtonBuilder()
-                  .setCustomId("back_to_menu")
-                  .setLabel("الرئيسية")
-                  .setStyle(ButtonStyle.Secondary)
-              )
-            ]
+            nooseComponents(interaction.user.id)
           );
           return;
         }
@@ -1340,6 +1540,85 @@ client.on("interactionCreate", async interaction => {
           radioEmbed(profile),
           radioComponents(profile)
         );
+
+        return;
+      }
+
+      // NOOSE: CREATE PRIVATE ALERT
+      if (interaction.customId === "noose_dm_modal") {
+        if (!canOperate(interaction)) {
+          await interaction.reply({
+            content: "ليس لديك تصريح لإرسال التحذيرات.",
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        const title = interaction.fields
+          .getTextInputValue("noose_dm_title")
+          .trim();
+
+        const message = interaction.fields
+          .getTextInputValue("noose_dm_message")
+          .trim();
+
+        if (!title || !message) {
+          await interaction.reply({
+            content: "اكتب عنوان التحذير ونص الرسالة.",
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        const now = Date.now();
+        const previous = data.lastDmAlert[interaction.guildId] || 0;
+        const remaining = DM_ALERT_COOLDOWN_MS - (now - previous);
+
+        if (remaining > 0) {
+          await interaction.reply({
+            content: `انتظر ${Math.ceil(remaining / 1000)} ثانية قبل إرسال تحذير آخر.`,
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        const subscriberCount = Object.values(data.dmSubscribers)
+          .filter(info => info?.guildId === interaction.guildId)
+          .length;
+
+        if (subscriberCount === 0) {
+          await interaction.reply({
+            content: "لا يوجد أعضاء مشتركين في تنبيهات الخاص حتى الآن.",
+            flags: MessageFlags.Ephemeral
+          });
+          return;
+        }
+
+        pendingDmAlerts.set(interaction.user.id, {
+          guildId: interaction.guildId,
+          title,
+          message,
+          createdAt: Date.now()
+        });
+
+        const preview = footer(
+          new EmbedBuilder()
+            .setColor("#cc0000")
+            .setTitle("مراجعة التحذير قبل الإرسال")
+            .setDescription(
+              `**العنوان:** ${title}\n\n` +
+              `**النص:**\n${message}\n\n` +
+              `**عدد المشتركين:** ${subscriberCount}\n\n` +
+              "راجع الرسالة ثم اختر تأكيد الإرسال أو إلغاء."
+            )
+            .setTimestamp()
+        );
+
+        await interaction.reply({
+          embeds: [preview],
+          components: nooseConfirmDmComponents(),
+          flags: MessageFlags.Ephemeral
+        });
 
         return;
       }
