@@ -204,8 +204,8 @@ function mainPanelEmbed() {
       '```STATUS: CONNECTION ESTABLISHED',
       'SOURCE: UNKNOWN',
       'ACCESS: RESTRICTED```'
-    ].join('\n')
-
+        ].join('\n')
+  );
 }
 
 function accessEmbed() {
