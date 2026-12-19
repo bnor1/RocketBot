@@ -777,8 +777,37 @@ function archiveEmbed() {
 const commands = [
   new SlashCommandBuilder()
     .setName('ette')
-    .setDescription('فتح بوابة UNKNOWN PATH')
+    .setDescription('فتح بوابة UNKNOWN PATH'),
+  new SlashCommandBuilder()
+    .setName('system')
+    .setDescription('عرض حالة نظام UNKNOWN PATH')
 ];
+
+function systemStatusEmbed() {
+  const uptimeSeconds = Math.floor((client.uptime || 0) / 1000);
+  const days = Math.floor(uptimeSeconds / 86400);
+  const hours = Math.floor((uptimeSeconds % 86400) / 3600);
+  const minutes = Math.floor((uptimeSeconds % 3600) / 60);
+  const seconds = uptimeSeconds % 60;
+  const memoryMb = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+
+  return unknownEmbed(
+    'SYSTEM DIAGNOSTICS',
+    [
+      'تم إجراء فحص مباشر لحالة النظام.',
+      '',
+      `**حالة الاتصال:** ${client.isReady() ? '🟢 متصل' : '🔴 غير متصل'}`,
+      `**استجابة Discord:** ${client.ws.ping >= 0 ? client.ws.ping + ' ms' : 'جارٍ القياس'}`,
+      `**مدة التشغيل:** ${days} يوم • ${hours} ساعة • ${minutes} دقيقة • ${seconds} ثانية`,
+      `**استهلاك الذاكرة:** ${memoryMb} MB`,
+      '',
+      '```SYSTEM: UNKNOWN PATH',
+      'MONITOR: ACTIVE',
+      'DIAGNOSTICS: COMPLETE```'
+    ].join('\\n'),
+    0x8B0000
+  );
+}
 
 // ========================================
 // INTERACTION HANDLER
@@ -794,6 +823,11 @@ client.on('interactionCreate', async interaction => {
           ...imagePayload(mainPanelEmbed(), 'main'),
           components: panelComponents(),
           allowedMentions: { parse: [] }
+        });
+      } else if (interaction.commandName === 'system') {
+        await interaction.reply({
+          embeds: [systemStatusEmbed()],
+          flags: MessageFlags.Ephemeral
         });
       }
       return;
@@ -1203,6 +1237,25 @@ async function ensurePermanentPanel() {
     console.error('PANEL ERROR:', error);
   }
 }
+
+// ========================================
+// SYSTEM MONITORING
+// ========================================
+
+// Log Discord client errors without changing normal bot behavior.
+client.on('error', error => {
+  console.error('[UNKNOWN PATH] Discord client error:', error);
+});
+
+client.on('shardError', error => {
+  console.error('[UNKNOWN PATH] Gateway connection error:', error);
+});
+
+// Observe fatal exceptions while leaving Node.js default crash behavior intact,
+// so the hosting provider can restart the process if necessary.
+process.on('uncaughtExceptionMonitor', error => {
+  console.error('[UNKNOWN PATH] Fatal uncaught exception:', error);
+});
 
 // ========================================
 // BOT STARTUP
