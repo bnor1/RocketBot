@@ -205,7 +205,7 @@ function mainPanelEmbed() {
       'SOURCE: UNKNOWN',
       'ACCESS: RESTRICTED```'
     ].join('\n')
-  ).setImage('attachment://main.jpg');
+
 }
 
 function accessEmbed() {
@@ -239,7 +239,7 @@ function mainMenuEmbed() {
       '',
       '```ALL ACTIONS ARE RECORDED```'
     ].join('\n')
-  ).setImage('attachment://terminal.jpg');
+
 }
 
 function warningEmbed(message) {
