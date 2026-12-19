@@ -171,14 +171,49 @@ function unknownEmbed(title, description, color = 0x990000) {
 }
 
 function findAsset(name) {
-  const extensions = ['.jpg', '.jpeg', '.png', '.webp'];
+  const extensions = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+  const wanted = String(name).toLowerCase();
 
-  for (const extension of extensions) {
-    const file = path.join(ASSET_DIR, name + extension);
-    if (fs.existsSync(file)) return file;
+  if (!fs.existsSync(ASSET_DIR)) {
+    console.error('ASSETS DIRECTORY NOT FOUND:', ASSET_DIR);
+    return null;
   }
 
-  console.warn(`IMAGE NOT FOUND: ${name} (checked jpg/jpeg/png/webp in assets/)`);
+  // Search assets/ and all its subfolders. Ignore audio and non-image files.
+  const pending = [ASSET_DIR];
+
+  while (pending.length) {
+    const currentDir = pending.pop();
+    let entries;
+
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch (error) {
+      console.warn('ASSET FOLDER READ FAILED:', currentDir, error.message);
+      continue;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+
+      if (entry.isDirectory()) {
+        pending.push(fullPath);
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+
+      const extension = path.extname(entry.name).toLowerCase();
+      const baseName = path.basename(entry.name, extension).toLowerCase();
+
+      if (baseName === wanted && extensions.has(extension)) {
+        console.log('IMAGE FOUND:', fullPath);
+        return fullPath;
+      }
+    }
+  }
+
+  console.error(`IMAGE NOT FOUND: ${name} (searched all subfolders of assets/)`);
   return null;
 }
 
