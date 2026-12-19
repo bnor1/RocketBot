@@ -170,14 +170,29 @@ function unknownEmbed(title, description, color = 0x990000) {
     .setTimestamp();
 }
 
-function getAsset(name) {
-  const file = path.join(ASSET_DIR, `${name}.jpg`);
+function findAsset(name) {
+  const extensions = ['.jpg', '.jpeg', '.png', '.webp'];
 
-  if (!fs.existsSync(file)) return null;
+  for (const extension of extensions) {
+    const file = path.join(ASSET_DIR, name + extension);
+    if (fs.existsSync(file)) return file;
+  }
 
-  return new AttachmentBuilder(file, {
-    name: `${name}.jpg`
-  });
+  console.warn(`IMAGE NOT FOUND: ${name} (checked jpg/jpeg/png/webp in assets/)`);
+  return null;
+}
+
+function imagePayload(embed, name) {
+  const file = findAsset(name);
+  if (!file) return { embeds: [embed], files: [] };
+
+  const filename = path.basename(file);
+  embed.setImage(`attachment://${filename}`);
+
+  return {
+    embeds: [embed],
+    files: [new AttachmentBuilder(file, { name: filename })]
+  };
 }
 
 function getCooldown(key, duration) {
@@ -788,12 +803,9 @@ client.on('interactionCreate', async interaction => {
     // SLASH COMMAND
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName === 'ette') {
-        const file = getAsset('main');
-
         await interaction.reply({
-          embeds: [mainPanelEmbed()],
+          ...imagePayload(mainPanelEmbed(), 'main'),
           components: panelComponents(),
-          files: file ? [file] : [],
           allowedMentions: { parse: [] }
         });
       }
@@ -804,12 +816,28 @@ client.on('interactionCreate', async interaction => {
     if (interaction.isButton()) {
 
       if (interaction.customId === 'open_access') {
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('enter_access_code')
+            .setLabel('إدخال رمز الوصول')
+            .setEmoji('🔐')
+            .setStyle(ButtonStyle.Danger)
+        );
+
+        return interaction.reply({
+          ...imagePayload(accessEmbed(), 'keypad'),
+          components: [row],
+          flags: MessageFlags.Ephemeral
+        });
+      }
+
+      if (interaction.customId === 'enter_access_code') {
         return interaction.showModal(accessModal());
       }
 
       if (interaction.customId === 'back_main') {
         return interaction.update({
-          embeds: [mainMenuEmbed()],
+          ...imagePayload(mainMenuEmbed(), 'terminal'),
           components: mainMenuComponents()
         });
       }
@@ -896,14 +924,14 @@ client.on('interactionCreate', async interaction => {
         );
 
         return interaction.update({
-          embeds: [projectEmbed(interaction.user.id)],
+          ...imagePayload(projectEmbed(interaction.user.id), 'rocket'),
           components: projectComponents(interaction.user.id)
         });
       }
 
       if (interaction.customId === 'launch_project') {
         return interaction.update({
-          embeds: [launchEmbed()],
+          ...imagePayload(launchEmbed(), 'rocket'),
           components: launchComponents()
         });
       }
@@ -947,7 +975,7 @@ client.on('interactionCreate', async interaction => {
 
       if (interaction.customId === 'cancel_launch') {
         return interaction.update({
-          embeds: [projectEmbed(interaction.user.id)],
+          ...imagePayload(projectEmbed(interaction.user.id), 'rocket'),
           components: projectComponents(interaction.user.id)
         });
       }
@@ -967,7 +995,7 @@ client.on('interactionCreate', async interaction => {
         }
 
         return interaction.reply({
-          embeds: [mainMenuEmbed()],
+          ...imagePayload(mainMenuEmbed(), 'terminal'),
           components: mainMenuComponents(),
           flags: MessageFlags.Ephemeral
         });
@@ -1030,7 +1058,7 @@ client.on('interactionCreate', async interaction => {
 
         if (selected === 'project') {
           return interaction.update({
-            embeds: [projectEmbed(interaction.user.id)],
+            ...imagePayload(projectEmbed(interaction.user.id), 'rocket'),
             components: projectComponents(interaction.user.id)
           });
         }
@@ -1109,7 +1137,7 @@ client.on('interactionCreate', async interaction => {
         saveData();
 
         return interaction.update({
-          embeds: [projectEmbed(interaction.user.id)],
+          ...imagePayload(projectEmbed(interaction.user.id), 'rocket'),
           components: projectComponents(interaction.user.id)
         });
       }
@@ -1148,19 +1176,16 @@ async function ensurePermanentPanel() {
 
     if (message) {
       await message.edit({
-        embeds: [mainPanelEmbed()],
+        ...imagePayload(mainPanelEmbed(), 'main'),
         components: panelComponents(),
         allowedMentions: { parse: [] }
       });
       return;
     }
 
-    const file = getAsset('main');
-
     message = await channel.send({
-      embeds: [mainPanelEmbed()],
+      ...imagePayload(mainPanelEmbed(), 'main'),
       components: panelComponents(),
-      files: file ? [file] : [],
       allowedMentions: { parse: [] }
     });
 
