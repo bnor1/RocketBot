@@ -67,7 +67,6 @@ const defaultData = {
   },
   inventory: {},
   cooldowns: {},
-  dmSubscribers: {},
   archive: [],
   lastGlobalAlert: 0
 };
@@ -98,7 +97,6 @@ function loadData() {
       },
       inventory: saved.inventory && typeof saved.inventory === 'object' ? saved.inventory : {},
       cooldowns: saved.cooldowns && typeof saved.cooldowns === 'object' ? saved.cooldowns : {},
-      dmSubscribers: saved.dmSubscribers && typeof saved.dmSubscribers === 'object' ? saved.dmSubscribers : {},
       archive: Array.isArray(saved.archive) ? saved.archive : [],
       lastGlobalAlert: Number(saved.lastGlobalAlert) || 0
     };
@@ -109,6 +107,10 @@ function loadData() {
 }
 
 let data = loadData();
+// Remove the old subscriber system from saved data.
+if (Object.prototype.hasOwnProperty.call(data, 'dmSubscribers')) {
+  delete data.dmSubscribers;
+}
 
 function saveData() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
@@ -702,46 +704,30 @@ function addProjectRecord(title, description) {
 // NOOSE | PRIVATE OPERATIONS
 // ========================================
 
-function isSubscribed(userId) {
-  return Boolean(data.dmSubscribers[userId]);
-}
-
-function nooseEmbed(userId) {
-  const subscribers = Object.keys(data.dmSubscribers).length;
-
+function nooseEmbed() {
   return unknownEmbed(
     'NOOSE OPERATIONS',
     [
       'تم فتح قناة العمليات الخاصة.',
       '',
-      `عدد المشتركين: **${subscribers}**`,
-      `حالة اشتراكك: **${isSubscribed(userId) ? 'مفعل' : 'غير مفعل'}**`,
-      '',
-      'يمكنك التحكم في التنبيهات الخاصة بك.',
+      'يمكنك إرسال تحذير خاص إلى عضو محدد داخل هذا السيرفر.',
+      'أدخل آيدي العضو واكتب نص التحذير ليصله برسالة خاصة.',
       '',
       '```CHANNEL: PRIVATE',
-      'SOURCE: UNKNOWN',
+      'TARGET: SERVER MEMBER',
       'ENCRYPTION: ACTIVE```'
     ].join('\n')
   );
 }
 
-function nooseComponents(userId) {
+function nooseComponents() {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setCustomId('toggle_subscription')
-        .setLabel(isSubscribed(userId) ? 'إلغاء الاشتراك' : 'تفعيل الاشتراك')
-        .setEmoji('🔔')
-        .setStyle(isSubscribed(userId) ? ButtonStyle.Secondary : ButtonStyle.Success),
-
-      new ButtonBuilder()
         .setCustomId('private_alert')
-        .setLabel('إرسال تنبيه خاص')
-        .setEmoji('📡')
-        .setStyle(ButtonStyle.Danger)
-    ),
-    new ActionRowBuilder().addComponents(
+        .setLabel('تحذير عضو على الخاص')
+        .setEmoji('📩')
+        .setStyle(ButtonStyle.Danger),
       new ButtonBuilder()
         .setCustomId('test_signal')
         .setLabel('اختبار الإشارة')
@@ -750,43 +736,6 @@ function nooseComponents(userId) {
     ),
     ...backButton()
   ];
-}
-
-async function sendPrivateAlert(message) {
-  const subscribers = Object.keys(data.dmSubscribers).slice(0, 500);
-  let sent = 0;
-  let failed = 0;
-
-  for (const userId of subscribers) {
-    try {
-      const user = await client.users.fetch(userId);
-
-      await user.send({
-        embeds: [
-          unknownEmbed(
-            'INCOMING TRANSMISSION',
-            [
-              'وصلتك رسالة من جهة مجهولة.',
-              '',
-              safeText(message),
-              '',
-              '```SOURCE: UNKNOWN',
-              'CHANNEL: PRIVATE```'
-            ].join('\n')
-          )
-        ],
-        allowedMentions: { parse: [] }
-      });
-
-      sent++;
-    } catch {
-      failed++;
-    }
-
-    await wait(1000);
-  }
-
-  return { sent, failed };
 }
 
 // ========================================
@@ -877,25 +826,6 @@ client.on('interactionCreate', async interaction => {
         });
       }
 
-      if (interaction.customId === 'toggle_subscription') {
-        const userId = interaction.user.id;
-
-        if (isSubscribed(userId)) {
-          delete data.dmSubscribers[userId];
-        } else {
-          data.dmSubscribers[userId] = {
-            subscribedAt: Date.now()
-          };
-        }
-
-        saveData();
-
-        return interaction.update({
-          embeds: [nooseEmbed(userId)],
-          components: nooseComponents(userId)
-        });
-      }
-
       if (interaction.customId === 'private_alert') {
         if (!hasPermission(interaction)) {
           return interaction.reply({
@@ -908,14 +838,24 @@ client.on('interactionCreate', async interaction => {
           .setCustomId('private_alert_modal')
           .setTitle('UNKNOWN // PRIVATE SIGNAL');
 
+        const target = new TextInputBuilder()
+          .setCustomId('target_user_id')
+          .setLabel('آيدي العضو داخل السيرفر')
+          .setPlaceholder('ضع آيدي العضو')
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true)
+          .setMaxLength(25);
+
         const message = new TextInputBuilder()
           .setCustomId('private_message')
-          .setLabel('محتوى الإشارة')
+          .setLabel('نص التحذير')
+          .setPlaceholder('اكتب التحذير الذي سيصله على الخاص')
           .setStyle(TextInputStyle.Paragraph)
           .setRequired(true)
           .setMaxLength(1000);
 
         modal.addComponents(
+          new ActionRowBuilder().addComponents(target),
           new ActionRowBuilder().addComponents(message)
         );
 
@@ -1044,29 +984,58 @@ client.on('interactionCreate', async interaction => {
           });
         }
 
-        const last = data.cooldowns.globalAlert || 0;
+        const targetId = interaction.fields.getTextInputValue('target_user_id').trim();
+        const message = interaction.fields.getTextInputValue('private_message').trim();
 
-        if (Date.now() - last < PRIVATE_ALERT_COOLDOWN) {
+        if (!/^\\d{17,20}$/.test(targetId)) {
           return interaction.reply({
-            content: 'انتظر قبل إرسال إشارة جديدة.',
+            content: 'آيدي العضو غير صحيح. انسخ آيدي عضو من نفس السيرفر.',
             flags: MessageFlags.Ephemeral
+          });
+        }
+
+        const last = data.cooldowns.globalAlert || 0;
+        const remaining = PRIVATE_ALERT_COOLDOWN - (Date.now() - last);
+        if (remaining > 0) {
+          return interaction.reply({
+            content: `انتظر ${formatTime(remaining)} قبل إرسال تحذير جديد.`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+        try {
+          const member = await interaction.guild.members.fetch(targetId);
+          await member.send({
+            embeds: [
+              unknownEmbed(
+                'OFFICIAL WARNING',
+                [
+                  'وصلك تحذير خاص من إدارة السيرفر.',
+                  '',
+                  safeText(message),
+                  '',
+                  '```CHANNEL: PRIVATE',
+                  'NOTICE: OFFICIAL```'
+                ].join('\n')
+              )
+            ],
+            allowedMentions: { parse: [] }
+          });
+        } catch (error) {
+          console.error('PRIVATE WARNING FAILED:', error);
+          return interaction.editReply({
+            content: 'ما قدرت أرسل الخاص. تأكد أن العضو موجود في السيرفر وأن الخاص عنده مفتوح.'
           });
         }
 
         data.cooldowns.globalAlert = Date.now();
         saveData();
+        addArchive('PRIVATE MEMBER WARNING', `تم إرسال تحذير خاص إلى العضو ${targetId} بواسطة ${interaction.user.tag}.`);
 
-        await interaction.reply({
-          content: 'تم تسجيل الإشارة وبدء الإرسال.',
-          flags: MessageFlags.Ephemeral
-        });
-
-        const message = interaction.fields.getTextInputValue('private_message');
-        const result = await sendPrivateAlert(message);
-
-        return interaction.followUp({
-          content: `اكتملت العملية. تم الإرسال: ${result.sent} | تعذر الإرسال: ${result.failed}`,
-          flags: MessageFlags.Ephemeral
+        return interaction.editReply({
+          content: 'تم إرسال التحذير إلى العضو على الخاص بنجاح.'
         });
       }
     }
@@ -1100,8 +1069,8 @@ client.on('interactionCreate', async interaction => {
 
         if (selected === 'noose') {
           return interaction.update({
-            embeds: [nooseEmbed(interaction.user.id)],
-            components: nooseComponents(interaction.user.id)
+            embeds: [nooseEmbed()],
+            components: nooseComponents()
           });
         }
 
