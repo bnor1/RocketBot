@@ -116,6 +116,9 @@ function saveData() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
+// Persist removal of the old subscriber list immediately.
+saveData();
+
 // ========================================
 // GENERAL FUNCTIONS
 // ========================================
