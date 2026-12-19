@@ -95,7 +95,12 @@ function loadData() {
       project: {
         ...defaultData.project,
         ...(saved.project || {})
-      }
+      },
+      inventory: saved.inventory && typeof saved.inventory === 'object' ? saved.inventory : {},
+      cooldowns: saved.cooldowns && typeof saved.cooldowns === 'object' ? saved.cooldowns : {},
+      dmSubscribers: saved.dmSubscribers && typeof saved.dmSubscribers === 'object' ? saved.dmSubscribers : {},
+      archive: Array.isArray(saved.archive) ? saved.archive : [],
+      lastGlobalAlert: Number(saved.lastGlobalAlert) || 0
     };
   } catch (error) {
     console.error('DATA ERROR:', error);
@@ -119,6 +124,13 @@ function wait(ms) {
 
 function makeId() {
   return Math.random().toString(36).slice(2, 10).toUpperCase();
+}
+
+function safeText(value, maxLength = 1000) {
+  return String(value ?? '')
+    .replace(/@everyone/gi, '@\\u200beveryone')
+    .replace(/@here/gi, '@\\u200bhere')
+    .slice(0, maxLength);
 }
 
 function addArchive(title, description) {
@@ -239,7 +251,7 @@ function mainMenuEmbed() {
       '',
       '```ALL ACTIONS ARE RECORDED```'
     ].join('\n')
-
+  );
 }
 
 function warningEmbed(message) {
