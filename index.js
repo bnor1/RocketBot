@@ -39,7 +39,8 @@ const PRIVATE_ALERT_COOLDOWN = 10 * 60 * 1000;
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMessages
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMembers
   ]
 });
 
@@ -65,6 +66,7 @@ const defaultData = {
     control: 0,
     rare: 0
   },
+  rocket: { type: null, status: 'idle', launchedAt: null, warningStage: 0, guildId: null },
   inventory: {},
   cooldowns: {},
   archive: [],
@@ -94,6 +96,10 @@ function loadData() {
       project: {
         ...defaultData.project,
         ...(saved.project || {})
+      },
+      rocket: {
+        ...defaultData.rocket,
+        ...(saved.rocket || {})
       },
       inventory: saved.inventory && typeof saved.inventory === 'object' ? saved.inventory : {},
       cooldowns: saved.cooldowns && typeof saved.cooldowns === 'object' ? saved.cooldowns : {},
@@ -536,6 +542,11 @@ const RESOURCE_NAMES = {
   rare: 'المواد النادرة'
 };
 
+const ROCKET_TYPES = {
+  biological: 'بيلوجي (Biological)',
+  nuclear: 'مدمر (Nuclear)'
+};
+
 function projectEmbed(userId) {
   const inventory = data.inventory[userId] || {
     metal: 0,
@@ -573,6 +584,9 @@ function projectEmbed(userId) {
       '🎒 **مخزونك الشخصي**',
       inventoryStatus,
       '',
+      `🚀 **نوع الصاروخ:** ${data.rocket.type ? ROCKET_TYPES[data.rocket.type] : 'لم يتم الاختيار'}`,
+      `📡 **حالة الإطلاق:** ${data.rocket.status === 'countdown' ? 'إنذار وإخلاء جارٍ' : data.rocket.status === 'completed' ? 'اكتمل الحدث' : 'بانتظار التجهيز'}`,
+      '',
       complete
         ? '🟢 جميع الموارد المطلوبة مكتملة.'
         : '🔴 المشروع لا يزال بحاجة إلى موارد.',
@@ -586,6 +600,15 @@ function projectEmbed(userId) {
 
 function projectComponents(userId) {
   return [
+    new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId('rocket_type_select')
+        .setPlaceholder('اختر نوع الصاروخ...')
+        .addOptions(
+          { label: 'بيلوجي (Biological)', value: 'biological', emoji: '🧬' },
+          { label: 'مدمر (Nuclear)', value: 'nuclear', emoji: '☢️' }
+        )
+    ),
     new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder()
         .setCustomId('collect_resource')
@@ -664,6 +687,9 @@ function launchEmbed() {
     [
       'تم فتح بروتوكول الإطلاق.',
       '',
+      `نوع الصاروخ: **${data.rocket.type ? ROCKET_TYPES[data.rocket.type] : 'غير محدد'}**`,
+      `حالة النظام: **${data.rocket.status === 'countdown' ? 'هناك إطلاق جارٍ بالفعل' : 'جاهز للفحص'}**`,
+      '',
       isProjectComplete()
         ? '🟢 جميع الأنظمة جاهزة.'
         : '🔴 لا يمكن بدء الإطلاق. بعض الموارد غير مكتملة.',
@@ -684,7 +710,7 @@ function launchComponents() {
         .setLabel('تأكيد العملية')
         .setEmoji('🚀')
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(!isProjectComplete()),
+        .setDisabled(!isProjectComplete() || !data.rocket.type || data.rocket.status === 'countdown'),
       new ButtonBuilder()
         .setCustomId('cancel_launch')
         .setLabel('إلغاء')
@@ -807,6 +833,58 @@ function systemStatusEmbed() {
     ].join('\\n'),
     0x8B0000
   );
+}
+
+// ========================================
+// ROCKET EVENT NOTIFICATIONS (ROLEPLAY)
+// ========================================
+
+function rocketNoticeEmbed(stage, type) {
+  const nuclear = type === 'nuclear';
+  const title = stage === 0 ? 'تحذير طوارئ — إطلاق صاروخ' : stage === 1 ? 'تذكير أخير — الإخلاء' : 'انتهاء مهلة الإخلاء';
+  const body = stage === 0
+    ? `تم إطلاق صاروخ ${nuclear ? 'مدمر نووي' : 'بيلوجي'} باتجاه المدينة ضمن سيناريو UNKNOWN PATH.\n\nلديكم **10 دقائق** لإخلاء المدينة والتوجه إلى المناطق الآمنة أو الملاجئ. ابتعدوا عن موقع الحدث ولا تعودوا حتى صدور إعلان رسمي.`
+    : stage === 1
+      ? 'تبقت **5 دقائق** على انتهاء مهلة الإخلاء. غادروا المدينة فوراً وتوجهوا إلى المناطق الآمنة. هذا آخر تنبيه قبل بدء أحداث السيناريو.'
+      : 'انتهت مهلة الإخلاء. يبدأ الآن سيناريو الكارثة داخل المدينة. يمنع العودة إلى المنطقة حتى إعلان انتهاء حالة الطوارئ.';
+  return unknownEmbed(title, `${body}\n\n\`\`\`UNKNOWN PATH // EMERGENCY BROADCAST\nNOTICE: ROLEPLAY EVENT\`\`\``, nuclear ? 0x990000 : 0xB36B00);
+}
+
+async function broadcastRocketDM(guild, stage, type) {
+  const members = await guild.members.fetch();
+  const targets = [...members.values()].filter(member => !member.user.bot).slice(0, 500);
+  let sent = 0;
+  let failed = 0;
+  for (const member of targets) {
+    try {
+      await member.send({ embeds: [rocketNoticeEmbed(stage, type)], allowedMentions: { parse: [] } });
+      sent++;
+    } catch (error) {
+      failed++;
+    }
+    // Conservative pacing to reduce Discord rate-limit and anti-spam risk.
+    await wait(1100);
+  }
+  return { sent, failed };
+}
+
+async function processRocketSchedule() {
+  const rocket = data.rocket;
+  if (!rocket || rocket.status !== 'countdown' || !rocket.launchedAt || !rocket.guildId) return;
+  const elapsed = Date.now() - rocket.launchedAt;
+  const guild = client.guilds.cache.get(rocket.guildId);
+  if (!guild) return;
+  if (elapsed >= 10 * 60 * 1000 && rocket.warningStage < 2) {
+    rocket.warningStage = 2;
+    rocket.status = 'completed';
+    saveData();
+    await broadcastRocketDM(guild, 2, rocket.type).catch(error => console.error('ROCKET FINAL NOTICE FAILED:', error));
+    addProjectRecord('EVACUATION WINDOW ENDED', `انتهت مهلة إخلاء سيناريو ${ROCKET_TYPES[rocket.type]}.`);
+  } else if (elapsed >= 5 * 60 * 1000 && rocket.warningStage < 1) {
+    rocket.warningStage = 1;
+    saveData();
+    await broadcastRocketDM(guild, 1, rocket.type).catch(error => console.error('ROCKET REMINDER FAILED:', error));
+  }
 }
 
 // ========================================
@@ -957,32 +1035,31 @@ client.on('interactionCreate', async interaction => {
         }
 
         if (!isProjectComplete()) {
-          return interaction.update({
-            embeds: [warningEmbed('الموارد المطلوبة غير مكتملة.')],
-            components: backButton()
-          });
+          return interaction.update({ embeds: [warningEmbed('الموارد المطلوبة غير مكتملة.')], components: backButton() });
+        }
+        if (!data.rocket.type) {
+          return interaction.reply({ embeds: [warningEmbed('اختر نوع الصاروخ أولاً.')], flags: MessageFlags.Ephemeral });
+        }
+        if (data.rocket.status === 'countdown') {
+          return interaction.reply({ embeds: [warningEmbed('يوجد إطلاق جارٍ بالفعل.')], flags: MessageFlags.Ephemeral });
         }
 
-        for (const resource of Object.keys(PROJECT_REQUIREMENTS)) {
-          data.project[resource] = 0;
-        }
-
+        const selectedType = data.rocket.type;
+        for (const resource of Object.keys(PROJECT_REQUIREMENTS)) data.project[resource] = 0;
+        data.rocket.status = 'countdown';
+        data.rocket.launchedAt = Date.now();
+        data.rocket.warningStage = 0;
+        data.rocket.guildId = interaction.guildId;
         saveData();
-
-        addProjectRecord(
-          'LAUNCH COMPLETED',
-          'تم تنفيذ محاكاة إطلاق المشروع.'
-        );
-
-        return interaction.update({
-          embeds: [
-            unknownEmbed(
-              'PROJECT EXECUTED',
-              'اكتملت عملية المحاكاة.\n\n`STATUS: COMPLETED`'
-            )
-          ],
-          components: backButton()
-        });
+        addProjectRecord('ROCKET LAUNCHED', `تم إطلاق ${ROCKET_TYPES[selectedType]} وبدء مهلة إخلاء مدتها 10 دقائق.`);
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+          const result = await broadcastRocketDM(interaction.guild, 0, selectedType);
+          return interaction.editReply({ embeds: [unknownEmbed('ROCKET LAUNCH CONFIRMED', `تم تفعيل إنذار الإطلاق وإرسال الرسائل الخاصة.\n\n**النوع:** ${ROCKET_TYPES[selectedType]}\n**مهلة الإخلاء:** 10 دقائق\n**تم الإرسال:** ${result.sent}\n**تعذر الإرسال:** ${result.failed}\n\nسيصل تذكير بعد 5 دقائق وإعلان انتهاء المهلة بعد 10 دقائق.`)] });
+        } catch (error) {
+          console.error('ROCKET BROADCAST FAILED:', error);
+          return interaction.editReply({ embeds: [warningEmbed('تم تسجيل الإطلاق، لكن تعذر إرسال الرسائل. تحقق من صلاحية Server Members Intent وإعدادات الخاص.') ] });
+        }
       }
 
       if (interaction.customId === 'cancel_launch') {
@@ -1079,6 +1156,16 @@ client.on('interactionCreate', async interaction => {
 
     // SELECT MENUS
     if (interaction.isStringSelectMenu()) {
+
+      if (interaction.customId === 'rocket_type_select') {
+        if (!hasPermission(interaction)) return interaction.reply({ embeds: [warningEmbed('اختيار نوع الصاروخ يتطلب صلاحية NOOSE.')], flags: MessageFlags.Ephemeral });
+        if (data.rocket.status === 'countdown') return interaction.reply({ embeds: [warningEmbed('لا يمكن تغيير النوع أثناء الإطلاق.')], flags: MessageFlags.Ephemeral });
+        data.rocket.type = interaction.values[0];
+        data.rocket.status = 'idle';
+        saveData();
+        addProjectRecord('ROCKET TYPE SELECTED', `تم اختيار ${ROCKET_TYPES[data.rocket.type]}.`);
+        return interaction.update({ ...imagePayload(projectEmbed(interaction.user.id), 'rocket'), components: projectComponents(interaction.user.id) });
+      }
 
       if (interaction.customId === 'main_menu') {
         const selected = interaction.values[0];
@@ -1280,6 +1367,9 @@ client.once('clientReady', async () => {
   }
 
   await ensurePermanentPanel();
+  setInterval(() => {
+    processRocketSchedule().catch(error => console.error('ROCKET SCHEDULE ERROR:', error));
+  }, 30000);
 });
 
 if (!TOKEN) {
