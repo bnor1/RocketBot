@@ -852,10 +852,10 @@ function rocketNoticeEmbed(stage, type) {
 
 async function broadcastRocketDM(guild, stage, type) {
   const members = await guild.members.fetch();
+  const targets = [...members.values()].filter(member => !member.user.bot).slice(0, 500);
   let sent = 0;
   let failed = 0;
-  for (const member of members.values()) {
-    if (member.user.bot) continue;
+  for (const member of targets) {
     try {
       await member.send({ embeds: [rocketNoticeEmbed(stage, type)], allowedMentions: { parse: [] } });
       sent++;
